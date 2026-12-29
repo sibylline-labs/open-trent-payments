@@ -67,6 +67,7 @@ describe("the MCP server", () => {
   ])("refuses %s as the sender's mistake", async (_name, message) => {
     expect(await postMcp({ id: 1, ...message })).toMatchObject({ status: 400, body: { error: { code: -32600 } } });
   });
+  // admits: boundary-io: the depth passes the parser and fails only when the message is written out again
   test("refuses arguments nested too deep as the sender's mistake", async () => {
     const depth = 100_000;
     const body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dd_lookup_schedule","arguments":${"[".repeat(depth)}${"]".repeat(depth)}}}`;
@@ -88,7 +89,7 @@ const tableOf = (weights: string | null): Secrets => ({
   MODULUS_DATA: { get: async (name: string) => (name === "VALACDOS.txt" ? weights : VECTOR_SUBSTITUTIONS) } as unknown as NonNullable<Secrets["MODULUS_DATA"]>,
 });
 
-// admits: money-security: an account that nobody checked must never read as valid, whichever way the check could not be made
+// admits: boundary-io: an account that nobody checked must never read as valid, whichever way the check could not be made
 test.each([
   ["a number that passes", tableOf(VECTOR_WEIGHT_ROWS), "08-99-99", "66374958", { status: "valid" }],
   ["a number that fails", tableOf(VECTOR_WEIGHT_ROWS), "089999", "66374959", { status: "invalid", reason: "modulus-check" }],
@@ -101,7 +102,7 @@ test.each([
   expect(await callTool("dd_validate_bank_details", { sortCode, accountNumber }, secrets)).toMatchObject(expected);
 });
 
-// admits: money-security: an enrolment read loosely would let a passkey sign for more than anyone meant
+// admits: boundary-io: an enrolment read loosely would let a passkey sign for more than anyone meant
 test("refuses a list of signers it cannot read exactly", async () => {
   const { enrolment } = await makeSigner([collectScope("990001", "STW-0004417201", 5000)]);
   const lists = [
