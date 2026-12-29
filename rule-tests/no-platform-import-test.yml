@@ -1,0 +1,31 @@
+id: no-platform-import
+valid:
+  - "import { money } from \"./money.ts\";"
+  - "import { Effect } from \"effect\";"
+  - "const x = await import(\"./node:shim.ts\");"
+  - "const label = \"node:crypto\";"
+  - "log(\"cloudflare:workers\");"
+  - "export const id = \"node:fs\";"
+invalid:
+  - "import a from \"node:fs\";"
+  - "import { b } from 'node:crypto';"
+  - "import * as c from \"cloudflare:workers\";"
+  - "import \"node:process\";"
+  - "import type { D } from \"node:buffer\";"
+  - "export * from \"node:path\";"
+  - "export { e } from \"cloudflare:sockets\";"
+  - "const f = await import(\"node:os\");"
+  - "const g = await import(`cloudflare:workers`);"
+  - "const h = require(\"node:util\");"
+  - "import i = require(\"node:url\");"
+  - "type J = import(\"node:stream\").Readable;"
+  - "const k = await import(\"node:fs\", { with: {} });"
+  - "const l = await import(`node:${name}`);"
+  - "const m = await import(\"node:\" + name);"
+---
+id: no-platform-import-tsx
+valid:
+  - "import { a } from \"./a.tsx\";"
+invalid:
+  - "import a from \"node:fs\";"
+  - "const b = await import(\"cloudflare:workers\");"
