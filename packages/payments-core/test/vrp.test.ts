@@ -61,6 +61,12 @@ describe("VRP periods", () => {
     expect(vrpPeriodOn(periodic, from(created), day(on))).toEqual({ start: day(start), end: day(end), limitPence: pence(amount) });
   });
 
+  // admits: algorithmic: the days before a consent can be used must not add to its first calendar period
+  test("pro-rates from the first valid day when that is after creation", () => {
+    const consent = terms({ createdOn: day("2027-04-01"), validFrom: day("2027-04-16") });
+    expect(vrpPeriodOn(limit("month", "calendar", 30_000), consent, day("2027-04-20")).limitPence).toBe(pence(15_000));
+  });
+
   // admits: algorithmic: a month that lacks the consent's day must not lose or repeat a day, and weeks start on Monday
   test("covers short months, weeks, fortnights and half-years without a gap", () => {
     expect(window("2027-01-31", limit("month", "consent", 1), "2027-02-27")).toBe("2027-01-31/2027-02-27");

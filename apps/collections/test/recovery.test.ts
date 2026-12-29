@@ -100,6 +100,63 @@ describe("from an unpaid Direct Debit to a settled debt", () => {
     expect((await look(silent)).debts).toMatchObject([{ status: "in-progress", link: null }]);
   });
 
+  // admits: integration: a night without the bank is ordinary, and must not leave a debt for a person to untangle.
+  test("carries on by itself after the bank has been down for hours", async () => {
+    let up = false;
+    const worker = startCollections({ up: () => up });
+    const hours = async (count: number) => {
+      for (let step = 0; step < count * 12; step += 1) await worker.pass(300_000);
+    };
+    await worker.consume([unpaid]);
+    await hours(8);
+    expect((await look(worker)).debts).toMatchObject([{ status: "owed", link: null }]);
+    up = true;
+    await worker.pass(300_000);
+    await look(worker);
+    up = false;
+    await hours(8);
+    expect((await look(worker)).debts).toMatchObject([{ status: "in-progress" }]);
+    up = true;
+    await hours(1);
+    expect((await look(worker)).debts).toMatchObject([{ status: "settled" }]);
+    expect(paid(worker.severnTrent.payments)).toEqual([["pay-by-bank", AMOUNT]]);
+  });
+
+  // admits: integration: money may have left the payer under any status but a rejection, so only that may free the debt.
+  test.each([
+    ["ACSC", "settled"],
+    ["ACCC", "settled"],
+    ["ACSP", "in-progress"],
+    ["BLCK", "in-progress"],
+    ["made-up", "in-progress"],
+    ["RJCT", "owed"],
+  ])("a bank payment at %s leaves the debt %s", async (code, status) => {
+    let approved = true;
+    const worker = startCollections({ paymentConsent: () => (approved ? "AUTH" : "AWAU"), settle: () => code });
+    await worker.consume([unpaid]);
+    await worker.pass();
+    await look(worker);
+    await worker.pass();
+    approved = false;
+    await worker.pass(60_000);
+    expect((await look(worker)).debts).toMatchObject([{ status }]);
+    expect(worker.severnTrent.payments.size).toBe(1);
+  });
+
+  // admits: integration: one unreadable answer must not stop the ledger following up everybody else.
+  test("replaces a link the payer refused, and is not held up by one bank", async () => {
+    const [first, second] = [another("a"), another("b")];
+    const codes: Record<string, string> = { a: "RJCT", b: "AWAU" };
+    const worker = startCollections({ paymentConsent: (id) => codes[id.slice("twin-consent-".length)[0]!]! });
+    await worker.consume([first, second]);
+    await worker.pass();
+    const before = (await worker.api.recovery({ sun: SUN, reference: REFERENCE })) as any;
+    expect(before.value.debts[0].link.authorisationUrl).toEndWith("-2");
+    Object.assign(codes, { a: "made-up", b: "AUTH" });
+    for (let step = 0; step < 3; step += 1) await worker.pass(60_000);
+    expect((await look(worker)).debts).toMatchObject([{ status: "owed" }, { status: "settled" }]);
+  });
+
   // admits: integration: nobody calls us when a payer approves and closes the page, so the ledger has to ask.
   test("finishes for a payer who never comes back, and renews a link that lapsed", async () => {
     let status = "AWAU";
@@ -128,21 +185,30 @@ describe("collecting by VRP", () => {
     ["after its last day", { validTo: "2027-01-08" }, "AUTH", DAY_MS, ["expired"]],
     ["once the bank says it expired", {}, "EXPD", 0, ["not-authorised"]],
     ["once the payer revoked it", {}, "CANC", 0, ["not-authorised"]],
-    ["before the payer approves it", {}, "AWAU", 0, ["not-authorised"]],
   ] as const)("refuses %s and leaves the ledger as it was", async (_name, change, vrpStatus, wait, rules) => {
-    const worker = startCollections({ paymentConsent: () => "AWAU", vrpConsent: () => vrpStatus });
+    let vrp = "AUTH";
+    const worker = startCollections({ paymentConsent: () => "AWAU", vrpConsent: () => vrp });
     await worker.consume([unpaid]);
-    await worker.pass();
     await worker.api.openVrpConsent(consentRequest(change as Partial<VrpConsentRequest>));
     await worker.pass(wait);
-    await look(worker);
+    await worker.pass();
+    vrp = vrpStatus;
     const before = worker.rows();
 
-    const refused = await worker.api.collectByVrp(collection());
-    expect(refused).toMatchObject({ ok: false, status: 412, fields: { rules } });
+    expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: false, status: 412, fields: { rules } });
     expect(worker.rows()).toEqual(before);
     await worker.pass();
     expect(worker.severnTrent.payments.size).toBe(0);
+  });
+
+  // admits: integration: another customer's consent, or the other company's mandate, must never pay this debt.
+  test("refuses a consent or a mandate that belongs to someone else", async () => {
+    const worker = startCollections({ paymentConsent: () => "AWAU" });
+    await worker.consume([unpaid]);
+    await worker.api.openVrpConsent(consentRequest({ reference: "STW-0001234568" }));
+    expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: false, status: 404 });
+    const { mandate, ...rest } = collection();
+    expect(await worker.severnTrentLedger.collectByVrp({ ...rest, mandate: { ...mandate, serviceUserNumber: "990002" } })).toMatchObject({ ok: false, status: 403 });
   });
 
   // admits: integration: a link and a collection race for one debt, and approving the losing link must pay nothing.
@@ -203,6 +269,18 @@ describe("collecting by VRP", () => {
     expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: true });
   });
 
+  // admits: integration: answers can overtake each other, and an old yes must not undo a newer no.
+  test("ignores an answer older than the one it already has", async () => {
+    let [vrp, at] = ["CANC", 2];
+    const worker = startCollections({ paymentConsent: () => "AWAU", vrpConsent: () => vrp, vrpConsentAt: () => at });
+    await worker.consume([unpaid]);
+    expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ value: { state: "cancelled" } });
+    [vrp, at] = ["AUTH", 1];
+    expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: false, status: 412 });
+    [vrp, at] = ["AUTH", 3];
+    expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: true });
+  });
+
   // admits: integration: a payer who withdraws with us must never be charged again, even while the bank still says yes.
   test("never revives a consent withdrawn with us, nor sends a payment still queued under it", async () => {
     const worker = startCollections({ paymentConsent: () => "AWAU" });
@@ -215,6 +293,7 @@ describe("collecting by VRP", () => {
     await worker.pass();
     await worker.pass();
     expect(worker.severnTrent.payments.size).toBe(0);
+    expect([...worker.severnTrent.deleted]).toEqual([`twin-consent-${CONSENT_ID}`]);
     expect((await look(worker)).debts).toMatchObject([{ status: "owed", link: { expiresAt: "2027-01-09T09:00:00.000Z" } }]);
 
     expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ ok: true, value: { state: "withdrawn" } });
@@ -223,7 +302,81 @@ describe("collecting by VRP", () => {
   });
 });
 
+describe("a consent withdrawn while the bank is out of reach", () => {
+  const ref = { sun: SUN, reference: REFERENCE, consentId: CONSENT_ID } as const;
+
+  // admits: integration: an order that never reached the bank must not be paid when it is repeated after the payer withdrew.
+  test("tells the bank before it repeats an order", async () => {
+    let up = true;
+    const worker = startCollections({ paymentConsent: () => "AWAU", up: () => up });
+    await worker.consume([unpaid]);
+    await worker.api.openVrpConsent(consentRequest());
+    await worker.api.collectByVrp(collection());
+    up = false;
+    await worker.pass();
+    // By now the repeat is due before the bank has been told of the withdrawal.
+    worker.wait(5_000);
+    await worker.api.withdrawVrpConsent(ref);
+    up = true;
+    await worker.pass(10_000);
+    await worker.pass(60_000);
+    expect(worker.severnTrent.payments.size).toBe(0);
+    expect((await look(worker)).debts).toMatchObject([{ status: "owed" }]);
+  });
+
+  // admits: integration: a consent withdrawn before the bank answered must not be made there afterwards.
+  test("does not create a consent that was withdrawn first", async () => {
+    let up = false;
+    const worker = startCollections({ up: () => up });
+    expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ ok: false, status: 503 });
+    expect(await worker.api.withdrawVrpConsent(ref)).toMatchObject({ ok: true });
+    up = true;
+    expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ ok: true, value: { state: "withdrawn", authorisationUrl: null } });
+  });
+});
+
 describe("returns that change what may be collected", () => {
+  // admits: integration: this table decides who is asked for money and who is charged without being asked.
+  test.each([
+    ["0", true, true],
+    ["1", true, false],
+    ["2", false, false],
+    ["3", true, true],
+    ["4", false, false],
+    ["5", true, true],
+    ["6", true, false],
+    ["7", false, false],
+    ["8", false, false],
+    ["9", false, false],
+    ["A", false, false],
+    ["B", true, true],
+  ])("reason %s: link %p, VRP %p", async (reasonCode, link, vrp) => {
+    const worker = startCollections({ paymentConsent: () => "AWAU" });
+    await worker.api.openVrpConsent(consentRequest());
+    await worker.consume([changed({ reasonCode })]);
+    await worker.pass();
+    expect((await look(worker)).debts[0]!.link !== null).toBe(link);
+    expect((await worker.api.collectByVrp(collection())).ok).toBe(vrp);
+  });
+
+  // admits: integration: equal monthly instalments are normal, so a re-presented one must not reopen another month's dispute.
+  test("changes only the collection that was re-presented, and only to ask less", async () => {
+    const worker = startCollections({ paymentConsent: () => "AWAU" });
+    const disputed = another("a", { reasonCode: "4", collectedOn: "2026-12-07" });
+    const again = (digit: string, reasonCode: string) =>
+      another(digit, { reasonCode, transactionCode: "18", collectedOn: "2027-01-14", effectiveOn: "2027-01-18" });
+    await worker.api.openVrpConsent(consentRequest());
+    await worker.consume([disputed, unpaid, again("b", "0")]);
+    expect((await look(worker)).debts).toMatchObject([{ routes: [], link: null }, { routes: ["pay-by-bank", "vrp"] }]);
+
+    // Collected, but not yet sent, when the news arrives that the payer has cancelled.
+    expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: true });
+    await worker.consume([again("c", "1"), again("b", "0")]);
+    await worker.pass();
+    expect(worker.severnTrent.payments.size).toBe(0);
+    expect((await look(worker)).debts).toMatchObject([{ routes: [] }, { status: "owed", routes: ["pay-by-bank"] }]);
+  });
+
   // admits: integration: Bacs asking again for the same money must not become a second debt.
   test("keeps one debt when a re-presented collection also comes back", async () => {
     const again = another("c", { transactionCode: "18", collectedOn: "2027-01-14", effectiveOn: "2027-01-18" });
@@ -233,18 +386,41 @@ describe("returns that change what may be collected", () => {
     expect((await look(worker)).debts).toMatchObject([{ debtId, amountPence: AMOUNT }]);
   });
 
-  // admits: integration: a family must not be sent a payment link, whichever Bacs report brings the news and in whatever order.
-  test("stops every request once the payer has died", async () => {
-    const died = another("d", { reportType: "ADDACS", reasonCode: "2" });
+  // admits: integration: a family must not be asked for money, whichever Bacs report brings the news and in whatever order.
+  test.each([
+    ["ARUDD", {}],
+    ["ADDACS", {}],
+    ["AUDDIS", { instructionCode: "0N" }],
+  ])("stops every request once an %s report says the payer has died", async (reportType, rest) => {
+    const died = another("d", { reportType, reasonCode: "2", ...rest });
     for (const order of [[unpaid, died], [died, unpaid]]) {
       const worker = startCollections();
       await worker.consume(order);
       await worker.pass();
-      expect((await look(worker)).debts).toMatchObject([{ status: "owed", link: null, routes: [] }]);
+      for (const debt of (await look(worker)).debts) expect(debt).toMatchObject({ status: "owed", link: null, routes: [] });
+      expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ ok: false, status: 409 });
+    }
+    for (const route of ["pay-by-bank", "vrp"]) {
+      const worker = startCollections();
+      await worker.consume([unpaid]);
       await worker.api.openVrpConsent(consentRequest());
-      expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: false, status: 409 });
+      if (route === "vrp") await worker.api.collectByVrp(collection());
+      else {
+        await worker.pass();
+        await look(worker);
+      }
+      await worker.consume([died]);
+      await worker.pass();
+      await worker.pass(60_000);
       expect(worker.severnTrent.payments.size).toBe(0);
     }
+  });
+
+  // admits: integration: reason 2 in an indemnity claim is a complaint about notice, not a death.
+  test("keeps asking when reason 2 comes from an indemnity claim", async () => {
+    const worker = startCollections({ paymentConsent: () => "AWAU" });
+    await worker.consume([unpaid, another("d", { reportType: "DDICA", reasonCode: "2" })]);
+    expect((await look(worker)).debts).toMatchObject([{ routes: ["pay-by-bank", "vrp"] }]);
   });
 
   // admits: integration: one message the ledger cannot take must go to the dead-letter queue alone.

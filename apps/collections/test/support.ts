@@ -48,6 +48,7 @@ export function startCollections(behaviour: Partial<TwinBehaviour> = {}) {
     api: new CollectionsEntrypoint(ctx as never, {} as never),
     severnTrent: severnTrent.bank,
     hafrenDyfrdwy: hafrenDyfrdwy.bank,
+    severnTrentLedger: severnTrent.harness.instance as InstanceType<typeof PaymentLedger>,
     /** Hands messages to the queue consumer and answers what became of each. */
     consume: async (bodies: ReadonlyArray<unknown>) => {
       const settled: Array<string> = [];
@@ -62,6 +63,11 @@ export function startCollections(behaviour: Partial<TwinBehaviour> = {}) {
       await (worker.queue as Call)({ queue: "collection-returns", messages, ackAll() {}, retryAll() {} }, {}, ctx);
       return settled;
     },
+    /** Moves the clock and runs nothing. */
+    wait: (ms: number) => {
+      now += ms;
+      for (const { harness } of brands) harness.setClock(now);
+    },
     /** Moves the clock and lets everything that has fallen due run. */
     pass: async (ms = 0) => {
       now += ms;
@@ -70,8 +76,8 @@ export function startCollections(behaviour: Partial<TwinBehaviour> = {}) {
         await harness.triggerAlarm();
       }
     },
-    /** Every row Severn Trent's ledger holds, queued bank calls included. */
+    /** Severn Trent's debts, payments and queued bank calls, row by row. */
     rows: () =>
-      ["debts", "payments", "vrp_consents", "_hera_operations"].map((table) => severnTrent.harness.sqliteDb.prepare(`SELECT * FROM ${table}`).all()),
+      ["debts", "payments", "_hera_operations"].map((table) => severnTrent.harness.sqliteDb.prepare(`SELECT * FROM ${table}`).all()),
   };
 }

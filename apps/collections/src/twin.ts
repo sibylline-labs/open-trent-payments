@@ -6,8 +6,12 @@ const LINK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 /** What the invented payer and bank do. Each answers a UK Open Banking v4 status code. */
 export interface TwinBehaviour {
+  /** False makes every call fail before the bank has seen it. */
+  readonly up: () => boolean;
   readonly paymentConsent: (bankConsentId: string) => string;
   readonly vrpConsent: (bankConsentId: string) => string;
+  /** When the bank last changed a VRP consent, if not just now. */
+  readonly vrpConsentAt: () => number | undefined;
   /** The status a payment has when the bank takes the order. */
   readonly accept: (order: PaymentOrder) => string;
   /** False loses the bank's answer to an order after it took the order. */
@@ -17,8 +21,10 @@ export interface TwinBehaviour {
 }
 
 const APPROVES_AND_PAYS: TwinBehaviour = {
+  up: () => true,
   paymentConsent: () => "AUTH",
   vrpConsent: () => "AUTH",
+  vrpConsentAt: () => undefined,
   accept: () => "RCVD",
   answers: () => true,
   settle: () => "ACSC",
@@ -32,6 +38,8 @@ function consent(key: string) {
 export interface OpenBankingTwin extends OpenBankingPort {
   /** The bank's own record: every payment it took, by idempotency key. */
   readonly payments: ReadonlyMap<string, PaymentOrder>;
+  /** Every VRP consent it was told the payer withdrew. */
+  readonly deleted: ReadonlySet<string>;
 }
 
 /**
@@ -42,24 +50,27 @@ export function makeOpenBankingTwin(behaviour: Partial<TwinBehaviour> = {}, now:
   const bank = { ...APPROVES_AND_PAYS, ...behaviour };
   const payments = new Map<string, PaymentOrder>();
   const deleted = new Set<string>();
+  const noAnswer = Effect.suspend(() => Effect.fail(HeraError.serviceUnavailable("The bank did not answer")));
+  const answer = <A>(reply: () => A) => Effect.suspend(() => (bank.up() ? Effect.succeed(reply()) : noAnswer));
   return {
     source: "fixture",
     payments,
-    createPaymentConsent: ({ key }) => Effect.sync(() => ({ ...consent(key), expiresAt: now() + LINK_LIFETIME_MS })),
-    readPaymentConsent: (id) => Effect.sync(() => ({ status: bank.paymentConsent(id) })),
+    deleted,
+    createPaymentConsent: ({ key }) => answer(() => ({ ...consent(key), expiresAt: now() + LINK_LIFETIME_MS })),
+    readPaymentConsent: (id) => answer(() => ({ status: bank.paymentConsent(id) })),
     executePaymentRail: (order) =>
       Effect.suspend(() => {
+        if (!bank.up()) return noAnswer;
         const approval = order.route === "vrp" ? bank.vrpConsent : bank.paymentConsent;
         const approved = approval(order.bankConsentId) === "AUTH" && !deleted.has(order.bankConsentId);
         const status = payments.has(order.key) || approved ? bank.accept(order) : "RJCT";
         if (status !== "RJCT") payments.set(order.key, order);
-        return bank.answers(order)
-          ? Effect.succeed({ bankPaymentId: `twin-payment-${order.key}`, status })
-          : Effect.fail(HeraError.serviceUnavailable("The bank did not answer"));
+        return bank.answers(order) ? Effect.succeed({ bankPaymentId: `twin-payment-${order.key}`, status }) : noAnswer;
       }),
-    readPayment: (id) => Effect.sync(() => ({ status: bank.settle(id) })),
-    createVrpConsent: ({ key }) => Effect.sync(() => consent(key)),
-    readVrpConsent: (id) => Effect.sync(() => ({ status: deleted.has(id) ? "CANC" : bank.vrpConsent(id), statusAt: now() })),
-    deleteVrpConsent: (id) => Effect.sync(() => void deleted.add(id)),
+    readPayment: (id) => answer(() => ({ status: bank.settle(id) })),
+    createVrpConsent: ({ key }) => answer(() => consent(key)),
+    readVrpConsent: (id) =>
+      answer(() => ({ status: deleted.has(id) ? "CANC" : bank.vrpConsent(id), statusAt: bank.vrpConsentAt() ?? now() })),
+    deleteVrpConsent: (id) => answer(() => void deleted.add(id)),
   };
 }
