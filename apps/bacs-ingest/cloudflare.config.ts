@@ -1,4 +1,4 @@
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 
 export default defineConfig({
   worker: {
@@ -10,9 +10,9 @@ export default defineConfig({
     env: {
       PAYMENT_EVENTS: bindings.queue({ name: "payment-events" }),
     },
-    triggers: [
-      triggers.scheduled({ schedule: "0 6 * * 1-5" }),
-      triggers.queue({ name: "payment-events", deadLetterQueue: "payment-events-dlq" }),
-    ],
+    exports: {
+      BacsReturnStore: exports.durableObject({ storage: "sqlite" }),
+    },
+    triggers: [triggers.scheduled({ schedule: "0 6 * * 1-5" })],
   },
 });

@@ -1,11 +1,14 @@
-import { Hera } from "@sibylline-labs/hera";
+import * as Schema from "effect/Schema";
+import { Hera, resolveRequestId } from "@sibylline-labs/hera";
+import { rpcBoundary } from "@sibylline-labs/hera/v1";
 import { defineClient, defineDoor, defineTransition } from "@sibylline-labs/hera/v1/descriptors";
+import { AccountId, type KrakenScheduleBinding } from "../../kraken-bridge/src/contract.ts";
 
 export interface GatewayEnv {
   /** @pragma:key srn:secret:open-trent-payments-gateway/SESSION_SIGNING_KEY */
   readonly SESSION_SIGNING_KEY: string;
   readonly BACS_INGEST: Fetcher;
-  readonly KRAKEN: Fetcher;
+  readonly KRAKEN: KrakenScheduleBinding;
   readonly COLLECTIONS: Fetcher;
 }
 
@@ -40,10 +43,25 @@ export const bacsIngestClient = defineClient({
   in: ["srn:obj:bacs/return-event#raw"],
 });
 
-export const krakenClient = defineClient({
-  to: "srn:door:open-trent-payments-kraken-bridge/schedule",
-  in: ["srn:obj:kraken/schedule-query#raw"],
-});
+const krakenClient = (env: GatewayEnv) =>
+  rpcBoundary(
+    { to: "srn:door:open-trent-payments-kraken-bridge/schedule", in: ["srn:obj:kraken/schedule-query#raw"] },
+    () => env.KRAKEN,
+    { service: "kraken" },
+  );
+
+const krakenRoutes = (env: GatewayEnv) =>
+  Hera.router([
+    Hera.publicRoute({
+      name: "Gateway.krakenSchedule",
+      method: "GET",
+      path: "/v1/kraken/schedules/:accountId",
+      service: "open-trent-payments-gateway",
+      params: Schema.Struct({ accountId: AccountId }),
+      strictQuery: true,
+      handler: ({ params }) => krakenClient(env).schedule(params),
+    }),
+  ]);
 
 export const collectionsClient = defineClient({
   to: "srn:door:open-trent-payments-collections/collect",
@@ -62,6 +80,11 @@ export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): R
           bacsBound: Boolean(env.BACS_INGEST),
           krakenBound: Boolean(env.KRAKEN),
           collectionsBound: Boolean(env.COLLECTIONS),
+        });
+      }
+      if (url.pathname.startsWith("/v1/kraken/")) {
+        return krakenRoutes(env)(request, {
+          heraCtx: { requestId: resolveRequestId(request, undefined, "external") },
         });
       }
       return Response.json(
