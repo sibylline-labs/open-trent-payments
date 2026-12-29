@@ -17,14 +17,15 @@ const run = <A>(effect: unknown) =>
 
 function pipeline() {
   const queue = recordingQueue();
-  const stores = storesFor(BacsReturnStore, { PAYMENT_EVENTS: queue });
+  const collections = recordingQueue();
+  const stores = storesFor(BacsReturnStore, { PAYMENT_EVENTS: queue, COLLECTION_RETURNS: collections });
   const deliver = async (reports: ReadonlyArray<RawBacsReport>) => {
     const bureau: BacsBureauPort = { source: "fixture", listReports: () => Effect.succeed(reports) };
     const result = await run(ingestReports(bureau, stores.namespace.get as never, makeLogger(() => {})));
     await stores.flush();
     return result.value;
   };
-  return { queue, stores, deliver };
+  return { queue, collections, stores, deliver };
 }
 
 describe("return events", () => {
@@ -41,6 +42,28 @@ describe("return events", () => {
     expect(new Set(queue.sent.map(({ payload }) => payload["eventId"])).size).toBe(10);
     expect(queue.sent).toHaveLength(10);
     expect(queue.sent[0]).toMatchObject({ obj: "srn:obj:bacs/return-event#reconciled", payload: { source: "fixture" } });
+  });
+
+  // admits: integration: a queue that is down must neither lose its returns nor hold up the other queue's.
+  test.each(["queue", "collections"] as const)("sends each return to both queues while %s is down", async (name) => {
+    const pipes = pipeline();
+    const down = pipes[name];
+    const up = name === "queue" ? pipes.collections : pipes.queue;
+    const send = down.sendBatch;
+    down.sendBatch = async () => {
+      throw new Error("queue is down");
+    };
+    await pipes.deliver(FIXTURE_REPORTS);
+    expect([up.sent.length, down.sent.length]).toEqual([8, 0]);
+    // A report arriving while the first is still backing off must not queue behind it.
+    const [first] = FIXTURE_REPORTS;
+    await pipes.deliver([{ ...first!, xml: first!.xml.replace('adviceNumber="101"', 'adviceNumber="109"') }]);
+    expect([up.sent.length, down.sent.length]).toEqual([10, 0]);
+    down.sendBatch = send;
+    await pipes.stores.advance(600_000);
+    await pipes.deliver(FIXTURE_REPORTS);
+    expect([up.sent.length, down.sent.length]).toEqual([10, 10]);
+    expect(new Set(down.sent.map(({ payload }) => payload["eventId"]))).toEqual(new Set(up.sent.map(({ payload }) => payload["eventId"])));
   });
 
   // admits: boundary-io: the parsers return payer bank details, which must not reach the queue.
@@ -74,11 +97,11 @@ describe("return events", () => {
   // admits: integration: the cron, the store and the status door are joined only through the runtime's own exports object.
   test("runs from the cron and reports what it holds", async () => {
     const queue = recordingQueue();
-    const { namespace } = storesFor(BacsReturnStore, { PAYMENT_EVENTS: queue });
+    const { namespace } = storesFor(BacsReturnStore, { PAYMENT_EVENTS: queue, COLLECTION_RETURNS: recordingQueue() });
     const ctx = { exports: { BacsReturnStore: namespace }, waitUntil() {} };
     const scheduled = worker.scheduled as (...args: ReadonlyArray<unknown>) => Promise<void>;
-    await scheduled({}, { PAYMENT_EVENTS: queue }, ctx);
-    const status = await new BacsIngestEntrypoint(ctx as never, { PAYMENT_EVENTS: queue } as never).status();
+    await scheduled({}, { PAYMENT_EVENTS: queue, COLLECTION_RETURNS: recordingQueue() }, ctx);
+    const status = await new BacsIngestEntrypoint(ctx as never, { PAYMENT_EVENTS: queue, COLLECTION_RETURNS: recordingQueue() } as never).status();
     expect(status).toMatchObject({
       ok: true,
       value: {

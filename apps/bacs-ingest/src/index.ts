@@ -71,7 +71,7 @@ export default Hera.worker(
   {
     fetch(request: Request, env: BacsIngestEnv): Response {
       if (new URL(request.url).pathname === "/healthz") {
-        return Response.json({ ok: true, service: SERVICE, bureau: bureauState(env), queueBound: Boolean(env.PAYMENT_EVENTS) });
+        return Response.json({ ok: true, service: SERVICE, bureau: bureauState(env), queueBound: Boolean(env.PAYMENT_EVENTS && env.COLLECTION_RETURNS) });
       }
       return HeraError.toResponse(HeraError.notFound());
     },
