@@ -1,3 +1,6 @@
+import { Result } from "effect";
+import { type BacsError, bacsError } from "./errors.ts";
+
 export type Pence = number & { readonly __brand: "Pence" };
 
 export function pence(value: number): Pence {
@@ -9,6 +12,23 @@ export function pence(value: number): Pence {
 
 export function addPence(a: Pence, b: Pence): Pence {
   return pence(a + b);
+}
+
+export function sumPence(amounts: Iterable<Pence>): Pence {
+  let total = pence(0);
+  for (const amount of amounts) total = addPence(total, amount);
+  return total;
+}
+
+/**
+ * Reads a pounds amount written with exactly two decimals (`"122.65"`). An
+ * integer is refused: some published Bacs report samples use it for pence, and
+ * guessing wrong is a hundredfold error.
+ */
+export function parsePounds(text: string): Result.Result<Pence, BacsError> {
+  const match = /^(\d{1,11})\.(\d{2})$/.exec(text);
+  if (!match) return Result.fail(bacsError("amount-format", "Expected pounds with two decimals"));
+  return Result.succeed(pence(Number(`${match[1]}${match[2]}`)));
 }
 
 export function formatGbp(amount: Pence): string {
