@@ -1,5 +1,6 @@
 import { bacsReturns, DAY_MS, type Message, startCollections } from "./support.ts";
 import { describe, expect, test } from "bun:test";
+import * as Effect from "effect/Effect";
 import type { VrpCollection, VrpConsentRequest } from "../src/contract.ts";
 import type { PaymentOrder } from "../src/port.ts";
 
@@ -153,7 +154,9 @@ describe("from an unpaid Direct Debit to a settled debt", () => {
     const before = (await worker.api.recovery({ sun: SUN, reference: REFERENCE })) as any;
     expect(before.value.debts[0].link.authorisationUrl).toEndWith("-2");
     Object.assign(codes, { a: "made-up", b: "AUTH" });
-    for (let step = 0; step < 3; step += 1) await worker.pass(60_000);
+    await worker.pass(60_000);
+    expect(worker.severnTrent.payments.size).toBe(1);
+    await worker.pass(60_000);
     expect((await look(worker)).debts).toMatchObject([{ status: "owed" }, { status: "settled" }]);
   });
 
@@ -281,6 +284,21 @@ describe("collecting by VRP", () => {
     expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: true });
   });
 
+  // admits: integration: midnight can end a consent, or start a period, between claiming a debt and sending the order.
+  test("holds a payment to the limits of the day it is sent", async () => {
+    const lateEvening = 14.9 * 60 * 60 * 1000;
+    for (const [validTo, payments] of [["2027-01-08", 0], ["2027-01-09", 1]] as const) {
+      const worker = startCollections({ paymentConsent: () => "AWAU" });
+      await worker.consume([unpaid, another("a")]);
+      await worker.api.openVrpConsent(consentRequest({ validTo, periodicLimits: [{ period: "day", alignment: "calendar", limitPence: AMOUNT }] } as never));
+      await worker.pass(lateEvening);
+      expect(await worker.api.collectByVrp(collection())).toMatchObject({ ok: true });
+      await worker.pass(600_000);
+      expect(worker.severnTrent.payments.size).toBe(payments);
+      expect(await worker.api.collectByVrp(collection("a".repeat(64)))).toMatchObject({ ok: false, status: 412 });
+    }
+  });
+
   // admits: integration: a payer who withdraws with us must never be charged again, even while the bank still says yes.
   test("never revives a consent withdrawn with us, nor sends a payment still queued under it", async () => {
     const worker = startCollections({ paymentConsent: () => "AWAU" });
@@ -327,11 +345,33 @@ describe("a consent withdrawn while the bank is out of reach", () => {
   // admits: integration: a consent withdrawn before the bank answered must not be made there afterwards.
   test("does not create a consent that was withdrawn first", async () => {
     let up = false;
-    const worker = startCollections({ up: () => up });
+    let created = 0;
+    const worker = startCollections({ up: () => up }, (bank) => ({
+      ...bank,
+      createVrpConsent: (request) => {
+        created += 1;
+        return bank.createVrpConsent(request);
+      },
+    }));
     expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ ok: false, status: 503 });
     expect(await worker.api.withdrawVrpConsent(ref)).toMatchObject({ ok: true });
     up = true;
+    created = 0;
     expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ ok: true, value: { state: "withdrawn", authorisationUrl: null } });
+    expect(created).toBe(0);
+  });
+
+  // admits: integration: the payer can withdraw while the bank is still creating the consent, before we know its id there.
+  test("deletes a consent that was withdrawn while the bank created it", async () => {
+    const worker = startCollections({}, (bank) => ({
+      ...bank,
+      createVrpConsent: (request) => Effect.andThen(Effect.promise(() => Bun.sleep(20)), bank.createVrpConsent(request)),
+    }));
+    const opening = worker.api.openVrpConsent(consentRequest());
+    await worker.api.withdrawVrpConsent(ref);
+    expect(await opening).toMatchObject({ ok: true, value: { state: "withdrawn", authorisationUrl: null } });
+    await worker.pass();
+    expect(worker.severnTrent.deleted.size).toBe(1);
   });
 });
 
@@ -377,12 +417,25 @@ describe("returns that change what may be collected", () => {
     expect((await look(worker)).debts).toMatchObject([{ routes: [] }, { status: "owed", routes: ["pay-by-bank"] }]);
   });
 
+  // admits: integration: the queue can bring a re-presented return before the first one, while last month's equal debt is already here.
+  test("reads returns the same way in any order, and only within the month Bacs allows", async () => {
+    const february = another("f", { collectedOn: "2027-02-02" });
+    const cancelled = another("c", { reasonCode: "1", transactionCode: "18", collectedOn: "2027-02-04" });
+    const tooLate = another("e", { reasonCode: "4", transactionCode: "18", collectedOn: "2027-03-20" });
+    for (const order of [[unpaid, cancelled, february, tooLate], [february, unpaid, tooLate, cancelled]]) {
+      const worker = startCollections({ paymentConsent: () => "AWAU" });
+      expect(await worker.consume(order)).toEqual(["ack", "ack", "ack", "ack"]);
+      expect((await look(worker)).debts).toMatchObject([{ debtId }, { debtId: "f".repeat(64), routes: ["pay-by-bank"] }]);
+    }
+  });
+
   // admits: integration: Bacs asking again for the same money must not become a second debt.
   test("keeps one debt when a re-presented collection also comes back", async () => {
     const again = another("c", { transactionCode: "18", collectedOn: "2027-01-14", effectiveOn: "2027-01-18" });
     const worker = startCollections({ paymentConsent: () => "AWAU" });
-    expect(await worker.consume([again])).toEqual(["retry"]);
-    expect(await worker.consume([unpaid, again, again])).toEqual(["ack", "ack", "ack"]);
+    expect(await worker.consume([again])).toEqual(["ack"]);
+    expect((await look(worker)).debts).toEqual([]);
+    expect(await worker.consume([unpaid, again])).toEqual(["ack", "ack"]);
     expect((await look(worker)).debts).toMatchObject([{ debtId, amountPence: AMOUNT }]);
   });
 
@@ -400,6 +453,25 @@ describe("returns that change what may be collected", () => {
       for (const debt of (await look(worker)).debts) expect(debt).toMatchObject({ status: "owed", link: null, routes: [] });
       expect(await worker.api.openVrpConsent(consentRequest())).toMatchObject({ ok: false, status: 409 });
     }
+    const asked = startCollections({ vrpConsent: () => "AWAU" });
+    expect(await asked.api.openVrpConsent(consentRequest())).toMatchObject({ value: { authorisationUrl: expect.stringContaining("https://") } });
+    await asked.consume([died]);
+    expect((await look(asked)).consents).toMatchObject([{ state: "withdrawn", authorisationUrl: null }]);
+
+    let up = true;
+    const tried = startCollections({ paymentConsent: () => "AWAU", up: () => up });
+    await tried.consume([unpaid]);
+    await tried.api.openVrpConsent(consentRequest());
+    await tried.api.collectByVrp(collection());
+    up = false;
+    await tried.pass();
+    tried.wait(5_000);
+    await tried.consume([died]);
+    up = true;
+    await tried.pass();
+    await tried.pass(60_000);
+    expect(tried.severnTrent.payments.size).toBe(0);
+
     for (const route of ["pay-by-bank", "vrp"]) {
       const worker = startCollections();
       await worker.consume([unpaid]);

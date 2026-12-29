@@ -27,9 +27,11 @@ Consents are opened as commercial VRPs. The standard's sweeping VRPs only move m
 | `1` instruction cancelled, `6` no instruction | yes | no |
 | `2` payer deceased, `4` `7` `8` `9` `A` disputed or our error | no | no |
 
-Once an `ARUDD`, `ADDACS` or `AUDDIS` report says the payer has died, nothing more is asked for under that reference, and payments not yet sent are dropped. An order already sent to the bank cannot be called back.
+Once an `ARUDD`, `ADDACS` or `AUDDIS` report says the payer has died, nothing more is asked for under that reference, its links are withdrawn and its VRP consents are ended at the bank.
 
-A collection presented again and returned again can only narrow what is allowed for its own debt, never widen it.
+A payment that is no longer allowed is dropped if the ledger has never tried to send it. Once tried, it may have reached the bank, so the ledger keeps following it up with the same key. A payment the payer approved by link, or one under a consent that still stands, can therefore still go through after the ledger hears of a death or a cancelled instruction.
+
+A collection that is presented again and returned again never makes a second debt. Bacs does not say which collection it was, so it counts against every debt of the same reference and amount from the 31 days before. It can only narrow what is allowed, never widen it.
 
 ## Calling it
 

@@ -1,5 +1,5 @@
 import { recordingQueue, storesFor } from "../../bacs-ingest/test/support.ts";
-import type { TwinBehaviour } from "../src/twin.ts";
+import type { OpenBankingTwin, TwinBehaviour } from "../src/twin.ts";
 
 const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object");
 const { BacsReturnStore, default: ingest } = await import("../../bacs-ingest/src/index.ts");
@@ -26,10 +26,10 @@ export async function bacsReturns(): Promise<ReadonlyArray<Message>> {
 }
 
 /** The collections Worker over in-memory ledgers, each brand with its own offline bank. */
-export function startCollections(behaviour: Partial<TwinBehaviour> = {}) {
+export function startCollections(behaviour: Partial<TwinBehaviour> = {}, wrap: (bank: OpenBankingTwin) => OpenBankingTwin = (bank) => bank) {
   let now = START;
   const brands = SERVICE_USER_LIST.map(({ orgId }) => {
-    const bank = makeOpenBankingTwin(behaviour, () => now);
+    const bank = wrap(makeOpenBankingTwin(behaviour, () => now));
     class Ledger extends PaymentLedger {
       protected override readonly bank = bank;
     }

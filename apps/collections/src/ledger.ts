@@ -58,6 +58,14 @@ const MIGRATIONS: ReadonlyArray<HeraMigration> = [
         reason_code TEXT NOT NULL
       ) WITHOUT ROWID;
       CREATE INDEX debts_by_reference ON debts (reference);
+      CREATE TABLE representations (
+        id TEXT PRIMARY KEY,
+        reference TEXT NOT NULL,
+        amount_pence INTEGER NOT NULL,
+        collected_on TEXT NOT NULL,
+        reason_code TEXT NOT NULL
+      ) WITHOUT ROWID;
+      CREATE INDEX representations_by_reference ON representations (reference, amount_pence);
       CREATE TABLE stopped (reference TEXT PRIMARY KEY) WITHOUT ROWID;
       CREATE TABLE vrp_consents (
         id TEXT PRIMARY KEY,
@@ -116,6 +124,8 @@ interface DebtRow {
   readonly amountPence: Pence;
   readonly collectedOn: string;
   readonly reasonCode: AruddReasonCode;
+  /** Why it came back again each time it was re-presented, comma-separated. */
+  readonly laterReasons: string | null;
   readonly stopped: number;
   /** The payment that holds the claim, if any. */
   readonly paymentId: string | null;
@@ -149,8 +159,17 @@ interface ConsentRow {
   readonly authorisationUrl: string | null;
 }
 
+/**
+ * Bacs lets an unpaid collection be presented again for a month, for the same amount, and its report does
+ * not say which collection that was. So a further return counts against every debt it could belong to.
+ * Working this out on each read means the returns can arrive in any order.
+ */
+const LATER_REASONS =
+  "(SELECT group_concat(r.reason_code) FROM representations r WHERE r.reference = d.reference AND r.amount_pence = d.amount_pence " +
+  "AND r.collected_on BETWEEN d.collected_on AND date(d.collected_on, '+31 days')) AS laterReasons, ";
 const SELECT_DEBTS =
   "SELECT d.id, d.reference, d.amount_pence AS amountPence, d.collected_on AS collectedOn, d.reason_code AS reasonCode, " +
+  LATER_REASONS +
   "s.reference IS NOT NULL AS stopped, p.id AS paymentId, p.state, p.vrp_consent_id AS vrpConsentId, " +
   "p.authorisation_url AS authorisationUrl, p.link_expires_at AS linkExpiresAt FROM debts d " +
   "LEFT JOIN stopped s ON s.reference = d.reference " +
@@ -180,7 +199,12 @@ const SPENT_BY_MANDATE = SPENT + "WHERE p.mandate_id = ? AND p.state IN ('submit
 
 const sumOf = (payments: ReadonlyArray<VrpPayment>) => payments.reduce((total, { amountPence }) => total + amountPence, 0);
 
-const routesOf = (debt: DebtRow): ReadonlyArray<RecoveryRoute> => (debt.stopped ? [] : recoveryRoutes(debt.reasonCode));
+/** Every return of a debt has to allow a route, so a later one can only narrow what an earlier one left. */
+function routesOf({ stopped, reasonCode, laterReasons }: DebtRow): ReadonlyArray<RecoveryRoute> {
+  if (stopped) return [];
+  const later = (laterReasons?.split(",") ?? []) as ReadonlyArray<AruddReasonCode>;
+  return recoveryRoutes(reasonCode).filter((route) => later.every((reason) => recoveryRoutes(reason).includes(route)));
+}
 
 function viewDebt(debt: DebtRow): DebtView {
   const { state, authorisationUrl, linkExpiresAt } = debt;
@@ -237,8 +261,8 @@ const vrpRefusals = (tx: HeraSyncTx, consent: ConsentRow, { amountPence }: DebtR
 /**
  * Notes when an order is first sent, before it is sent, so a repeat can tell how old it is. What was
  * true when the debt was claimed may not be by now, so the first send is checked again: `sentAt` stays
- * null when the payment may no longer be made. An order that may have reached the bank is always
- * followed up, because only the bank knows whether the money moved.
+ * null when the payment may no longer be made. Once an order has been tried it may have reached the
+ * bank, so it is always followed up: only the bank knows whether the money moved.
  */
 const writeReconcileKey = (tx: HeraSyncTx, paymentId: string, now: number) =>
   tx.gen(function* () {
@@ -279,6 +303,14 @@ const reserveOrder = verifier(
 
 const deleteAtBank = (tx: HeraSyncTx, consentId: string, bankConsentId: string) =>
   tx.enqueueOperation({ id: `delete:${consentId}`, op: "deleteVrpConsent", payload: { bankConsentId } });
+
+/** Ends a consent for good and tells the bank. Answers whether there was anything left to end. */
+const withdraw = (tx: HeraSyncTx, { id, bankConsentId }: ConsentRow) =>
+  tx.gen(function* () {
+    const { matched } = yield* VRP_CONSENTS.transition(tx, id, { from: ["awaiting", "authorised", "cancelled"], to: "withdrawn" });
+    if (matched && bankConsentId !== null) yield* deleteAtBank(tx, id, bankConsentId);
+    return matched;
+  });
 
 /** A status the standard does not define tells us nothing, so the caller has to stop. */
 const readable = <A>(code: Result.Result<A, unknown>) =>
@@ -338,20 +370,20 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
     const today = ukDate(this.now());
 
     yield* this.db.transactWithOutbox(function* (tx) {
-      if (died) yield* tx.exec("INSERT INTO stopped (reference) VALUES (?) ON CONFLICT DO NOTHING", [reference]);
-      if (event.reportType === "ARUDD" && event.transactionCode === "18") {
-        // The same money, asked for again and unpaid again. A second debt here would collect it twice.
-        // Bacs allows this for a month, and only after "refer to payer", so that is all it can change.
-        const first = "reference = ? AND amount_pence = ? AND collected_on < ? AND collected_on >= date(?, '-31 days')";
-        const match = [reference, event.amountPence, event.collectedOn, event.collectedOn];
-        const known = yield* tx.query("SELECT id FROM debts WHERE " + first, match);
-        if (known.length === 0) return yield* HeraError.conflict("Re-presented collection has no first return yet");
-        yield* tx.exec("UPDATE debts SET reason_code = ? WHERE reason_code = '0' AND " + first, [event.reasonCode, ...match]);
-      } else if (event.reportType === "ARUDD") {
-        yield* tx.exec(
-          "INSERT INTO debts (id, reference, amount_pence, collected_on, reason_code) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-          [event.eventId, reference, event.amountPence, event.collectedOn, event.reasonCode],
-        );
+      if (died) {
+        yield* tx.exec("INSERT INTO stopped (reference) VALUES (?) ON CONFLICT DO NOTHING", [reference]);
+        for (const consent of yield* tx.query<ConsentRow>(CONSENTS_BY_REFERENCE, [reference])) yield* withdraw(tx, consent);
+      }
+      if (event.reportType === "ARUDD") {
+        // The same money, asked for again and unpaid again, is not a second debt: that would collect it twice.
+        const table = event.transactionCode === "18" ? "representations" : "debts";
+        yield* tx.exec("INSERT INTO " + table + " (id, reference, amount_pence, collected_on, reason_code) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", [
+          event.eventId,
+          reference,
+          event.amountPence,
+          event.collectedOn,
+          event.reasonCode,
+        ]);
       }
       for (const debt of yield* tx.query<DebtRow>(DEBTS_BY_REFERENCE, [reference])) {
         const linkable = routesOf(debt).includes("pay-by-bank");
@@ -558,9 +590,7 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
     const consent = yield* this.db.transactWithOutbox(function* (tx) {
       const [known] = yield* tx.query<ConsentRow>(CONSENT_BY_ID, [ref.consentId]);
       if (known?.reference !== ref.reference) return yield* HeraError.notFound("No such consent");
-      const { matched } = yield* VRP_CONSENTS.transition(tx, known.id, { from: ["awaiting", "authorised", "cancelled"], to: "withdrawn" });
-      if (matched && known.bankConsentId !== null) yield* deleteAtBank(tx, known.id, known.bankConsentId);
-      return matched ? { ...known, state: "withdrawn" as const } : known;
+      return (yield* withdraw(tx, known)) ? { ...known, state: "withdrawn" as const } : known;
     });
     return viewConsent(consent);
   });
