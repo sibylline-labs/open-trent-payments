@@ -20,7 +20,7 @@ const SERVER = {
   name: SERVICE,
   version: "0.1.0",
   instructions:
-    "UK utility Direct Debits for Severn Trent Water and Hafren Dyfrdwy. Every amount is whole pence (4875 is £48.75). Collecting money and reading the books need the HTTP request signed with a Mandate; the other tools need nothing. A source of fixture marks invented data.",
+    "UK utility Direct Debits for Severn Trent Water and Hafren Dyfrdwy. Every amount is whole pence (4875 is £48.75). Collecting money and reading the books need an access token and the HTTP request signed with a Mandate; the other tools need nothing. A source of fixture marks invented data.",
 };
 
 /** The HTTP request a tool call came in, as sent, and the Worker's bindings. */
@@ -36,7 +36,7 @@ const ToolRefusal = Schema.Struct({
 });
 
 const signWith = (verb: string) =>
-  `Sign this HTTP request with signHttpRequest from @sibylline-labs/mandate, using a mandate for ${verb}, and send its X-Mandate-Proof and X-Mandate-Pop headers. See https://docs.sibylline.group/mandate/.`;
+  `Send Authorization: Bearer with a token from POST /v1/oauth/token. Also sign this HTTP request with signHttpRequest from @sibylline-labs/mandate, using a mandate for ${verb}, and send its X-Mandate-Proof and X-Mandate-Pop headers. See https://docs.sibylline.group/mandate/.`;
 const COLLECT_HELP = signWith("utility:dd_collect that names the customer's reference and a cap in pence");
 const RECONCILE_HELP = signWith("utility:dd_reconcile that names the service user, from a passkey enrolled for finance");
 
@@ -46,7 +46,8 @@ const toRefusal =
     code: error.code,
     status: error.httpStatus,
     detail: error.publicMessage,
-    ...(error instanceof MandateRefusedError ? { reason: error.reason, ...(help === undefined ? {} : { help }) } : {}),
+    ...(error instanceof MandateRefusedError ? { reason: error.reason } : {}),
+    ...(help !== undefined && (error.httpStatus === 401 || error instanceof MandateRefusedError) ? { help } : {}),
   });
 
 const answers = { success: Schema.Record(Schema.String, Schema.Unknown), failure: ToolRefusal, dependencies: [Call] };
@@ -71,7 +72,7 @@ const ValidateBankDetails = Tool.make("dd_validate_bank_details", {
 const InitiateWithMandate = Tool.make("dd_initiate_with_mandate", {
   ...answers,
   description:
-    "Collects one unpaid Direct Debit under the customer's VRP consent. The HTTP request must be signed with the customer's Mandate. Call it without payment first to see the debts and consents. Sending the same payment again is safe.",
+    "Collects one unpaid Direct Debit under the customer's VRP consent. The HTTP request needs an access token and must be signed with the customer's Mandate. Call it without payment first to see the debts and consents. Sending the same payment again is safe.",
   parameters: CollectionRequest,
 })
   .annotate(Tool.Destructive, true)
@@ -89,7 +90,7 @@ const InspectStandard18 = Tool.make("dd_inspect_standard18", {
 const ReconciliationSummary = Tool.make("dd_reconciliation_summary", {
   ...answers,
   description:
-    "For finance staff: one brand's books at the end of a day, with cash that nothing explains. The HTTP request must be signed with a finance Mandate.",
+    "For finance staff: one brand's books at the end of a day, with cash that nothing explains. The HTTP request needs an access token and must be signed with a finance Mandate.",
   parameters: BooksRequest,
 })
   .annotate(Tool.Readonly, true)

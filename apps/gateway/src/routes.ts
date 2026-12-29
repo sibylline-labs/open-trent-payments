@@ -3,7 +3,9 @@ import * as Schema from "effect/Schema";
 import { fn as heraFn, HeraError } from "@sibylline-labs/hera/core";
 import { publicRoute } from "@sibylline-labs/hera/routes";
 import { decodeUnknownEffect } from "@sibylline-labs/hera/schema";
+import { HeraHttp } from "@sibylline-labs/hera/http";
 import { ScheduleQuery } from "../../kraken-bridge/src/contract.ts";
+import { issueToken, TokenRequest } from "./access.ts";
 import { collect, CollectionRequest, holdRequest } from "./collections.ts";
 import { type GatewayEnv, SERVICE } from "./env.ts";
 import { readSchedule } from "./schedule.ts";
@@ -28,6 +30,16 @@ export const makeRoutes = (env: GatewayEnv) => [
     params: ScheduleQuery,
     strictQuery: true,
     handler: ({ params }) => readSchedule(env, params),
+  }),
+  publicRoute({
+    name: "Gateway.token",
+    method: "POST",
+    path: "/v1/oauth/token",
+    service: SERVICE,
+    maxBodyBytes: 4096,
+    bodyFormat: "json-or-form",
+    body: TokenRequest,
+    handler: ({ body }) => Effect.map(issueToken(env, body), (token) => HeraHttp.raw(token)),
   }),
   publicRoute({
     name: "Gateway.collect",

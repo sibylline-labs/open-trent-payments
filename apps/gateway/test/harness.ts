@@ -29,7 +29,7 @@ const adviceOf = ({ debtId, sun, reference, amountPence }: Debt) => ({
   },
 });
 
-export function makeStack(secrets: Pick<GatewayEnv, "MANDATE_SIGNERS" | "MODULUS_DATA">): Stack {
+export function makeStack(secrets: Pick<GatewayEnv, "SESSION_SIGNING_KEY" | "MANDATE_SIGNERS" | "MODULUS_DATA">): Stack {
   // Payers do not open their pay-by-bank links here, so a debt is paid only by the request under test.
   const collections = startCollections({ paymentConsent: () => "AWAU" });
   let ledgerCalls = 0;

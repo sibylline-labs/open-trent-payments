@@ -34,7 +34,12 @@ export interface MandateTerms {
   readonly passkey?: SignAssertionOverrides;
 }
 
+/** Only ever used in memory, and the same for everyone: what matters is whose token a client gets. */
+export const CLIENT_SECRET = "only-ever-used-in-memory";
+export const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
 export interface Signer {
+  readonly clientId: string;
   /** The signer's entry in the gateway's `MANDATE_SIGNERS`. */
   readonly enrolment: object;
   readonly publicKey: P256PublicJwk;
@@ -46,8 +51,11 @@ export interface Signer {
 export async function makeSigner(scopes: ReadonlyArray<string>, memberId: string = generateUlid()): Promise<Signer> {
   const passkey = await createSoftAuthenticator({ rpId: RP_ID, origin: ORIGIN });
   const { x, y } = passkey.publicKeyJwk;
+  const clientId = `client-${generateUlid()}`;
+  const secretSha256 = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(CLIENT_SECRET)));
   return {
-    enrolment: { memberId, publicKey: { x, y }, rpId: RP_ID, origin: ORIGIN, scopes },
+    clientId,
+    enrolment: { clientId, secretSha256, memberId, publicKey: { x, y }, rpId: RP_ID, origin: ORIGIN, scopes },
     publicKey: passkey.publicKeyJwk,
     memberId,
     sign: ({ scopes: signed, key, expiresIn = 3600, passkey: overrides }) => {

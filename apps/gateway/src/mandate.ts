@@ -16,6 +16,7 @@ import {
 } from "@sibylline-labs/mandate";
 import { type Pence, pence } from "@open-trent-payments/payments-core";
 import type { ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
+import { readAccess } from "./access.ts";
 import { readSigners } from "./enrolment.ts";
 import type { GatewayEnv } from "./env.ts";
 import { collectScope, PAYMENT_MANDATES, reconcileScope } from "./scopes.ts";
@@ -39,7 +40,7 @@ export interface VerifiedFinanceMandate {
   readonly serviceUserNumber: ServiceUserNumber;
 }
 
-/** `reason` is one of Mandate's own error codes, `unknown_signer` or `not_enrolled`. */
+/** `reason` is one of Mandate's own error codes, `unknown_signer`, `not_enrolled` or `token_of_another_client`. */
 export class MandateRefusedError extends HeraError.define("MandateRefusedError", {
   code: "forbidden",
   status: 403,
@@ -57,12 +58,14 @@ const decodeRootKey = Schema.decodeUnknownResult(
 /**
  * Answers the signed scope and the enrolled scope that both cover `needed`.
  *
- * Mandate proves that some passkey signed the chain and that the chain's last key signed this exact
+ * An access token and a mandate are both needed, and must belong to one signer, so neither is any use
+ * stolen alone. Mandate proves that some passkey signed the chain and that the chain's last key signed this exact
  * request. Whose passkey it is, and what they may speak for, is known only from `MANDATE_SIGNERS`,
  * so a proof is looked up there before it is believed.
  */
 const checkAuthority = heraFn("Gateway.checkAuthority")(function* (env: GatewayEnv, presented: PresentedPaymentMandate, needed: string) {
   const headers = new Headers(presented.headers.map(([name, value]): [string, string] => [name, value]));
+  const access = yield* readAccess(env, headers.get("authorization"));
   const header = headers.get(MANDATE_PROOF_HEADER);
   if (header === null) return yield* refuse("missing_proof");
   const proof = decodeProofHeader(header, DEFAULT_MAX_PROOF_HEADER_BYTES);
@@ -71,6 +74,7 @@ const checkAuthority = heraFn("Gateway.checkAuthority")(function* (env: GatewayE
   const { x, y } = rootKey.success.root.public_key_jwk;
   const signer = (yield* readSigners(env)).find(({ publicKey }) => publicKey.x === x && publicKey.y === y);
   if (signer === undefined) return yield* refuse("unknown_signer");
+  if (signer.clientId !== access.clientId) return yield* refuse("token_of_another_client");
 
   const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
   const checked = yield* Effect.promise(() =>
@@ -106,7 +110,12 @@ export const verifyPaymentMandate = verifier(
     name: "verify-payment-mandate",
     from: ["srn:obj:payments/mandate#presented"],
     to: "srn:obj:payments/mandate#verified",
-    anchor: { srn: "srn:secret:open-trent-payments-gateway/MANDATE_SIGNERS" },
+    anchor: {
+      allOf: [
+        { srn: "srn:secret:open-trent-payments-gateway/SESSION_SIGNING_KEY" },
+        { srn: "srn:secret:open-trent-payments-gateway/MANDATE_SIGNERS" },
+      ],
+    },
   },
   (
     env: GatewayEnv,
@@ -134,7 +143,12 @@ export const verifyFinanceMandate = verifier(
     name: "verify-finance-mandate",
     from: ["srn:obj:payments/mandate#presented"],
     to: "srn:obj:payments/mandate#verified",
-    anchor: { srn: "srn:secret:open-trent-payments-gateway/MANDATE_SIGNERS" },
+    anchor: {
+      allOf: [
+        { srn: "srn:secret:open-trent-payments-gateway/SESSION_SIGNING_KEY" },
+        { srn: "srn:secret:open-trent-payments-gateway/MANDATE_SIGNERS" },
+      ],
+    },
   },
   (env: GatewayEnv, presented: PresentedPaymentMandate, serviceUserNumber: ServiceUserNumber) =>
     Effect.map(

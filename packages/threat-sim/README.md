@@ -9,6 +9,7 @@ bun run threat-sim
 | Scenario | What it tries |
 |---|---|
 | `forged-mandate` | invented, altered, copied, expired and replayed mandates, over REST and MCP. None may reach the ledger |
+| `tokenless-mandate` | a good mandate with no access token, a forged or altered one, or another signer's. None may reach the ledger |
 | `cap-escape` | bills over the cap, a cap spent twice through two agents, a large bill declared as a small one, and a neighbour's bill |
 | `books-snoop` | reading a brand's books without a finance mandate, and collecting with one |
 | `file-tamper` | amounts, payers and records changed in a Bacs Standard 18 file after it was approved |

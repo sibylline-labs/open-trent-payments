@@ -3,7 +3,10 @@ import { EdgeGateway } from "@sibylline-labs/pragma/arch";
 
 export default defineService("open-trent-payments-gateway", {
   archetype: EdgeGateway,
-  keys: [defineKey({ name: "MANDATE_SIGNERS", category: "auth" })],
+  keys: [
+    defineKey({ name: "SESSION_SIGNING_KEY", category: "signing" }),
+    defineKey({ name: "MANDATE_SIGNERS", category: "auth" }),
+  ],
   doors: {
     api: defineDoor({
       door: "srn:door:open-trent-payments-gateway/api",

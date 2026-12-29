@@ -1,7 +1,7 @@
 import { makeStack } from "./harness.ts";
 import { describe, expect, test } from "bun:test";
 import { VECTOR_SUBSTITUTIONS, VECTOR_WEIGHT_ROWS } from "../../../packages/payments-core/test/fixtures/modulus-vectors.ts";
-import { makeSigner, toolRequest } from "../../../packages/threat-sim/src/index.ts";
+import { CLIENT_SECRET, makeSigner, makeSigningKey, toolRequest } from "../../../packages/threat-sim/src/index.ts";
 import { collectScope } from "../src/scopes.ts";
 
 const ORIGIN = "https://gateway.example";
@@ -102,24 +102,28 @@ test.each([
   expect(await callTool("dd_validate_bank_details", { sortCode, accountNumber }, secrets)).toMatchObject(expected);
 });
 
-// admits: boundary-io: an enrolment read loosely would let a passkey sign for more than anyone meant
-test("refuses a list of signers it cannot read exactly", async () => {
-  const { enrolment } = await makeSigner([collectScope("990001", "STW-0004417201", 5000)]);
-  const lists = [
-    [enrolment, enrolment],
+// admits: boundary-io: the list is typed by hand into a secret, and one read loosely would admit someone nobody meant to
+test("signs in only a client on a list it can read exactly", async () => {
+  const { clientId, enrolment } = await makeSigner([collectScope("990001", "STW-0004417201", 5000)]);
+  const SESSION_SIGNING_KEY = await makeSigningKey();
+  const signIn = async (signers: ReadonlyArray<object>, change: Record<string, string> = {}) => {
+    const { gateway } = makeStack({ SESSION_SIGNING_KEY, MANDATE_SIGNERS: JSON.stringify(signers) });
+    const fields = { grant_type: "client_credentials", client_id: clientId, client_secret: CLIENT_SECRET, ...change };
+    return gateway(new Request(`${ORIGIN}/v1/oauth/token`, { method: "POST", body: new URLSearchParams(fields) }));
+  };
+  const issued = await signIn([enrolment]);
+  expect(issued.status).toBe(200);
+  expect(issued.headers.get("cache-control")).toBe("no-store");
+  expect(await issued.json()).toEqual({ access_token: expect.any(String), token_type: "Bearer", expires_in: 3600 });
+  expect((await signIn([enrolment], { client_secret: "a guess" })).status).toBe(401);
+  expect((await signIn([enrolment], { client_id: "nobody" })).status).toBe(401);
+
+  const { enrolment: other } = await makeSigner([collectScope("990001", "STW-0004417202", 5000)]);
+  const unreadable = [
+    [enrolment, { ...other, publicKey: (enrolment as { publicKey: object }).publicKey }],
+    [enrolment, { ...other, clientId }],
     [{ ...enrolment, scopes: ["mandate:utility:dd_collect?service_user_number=990001"] }],
     [{ ...enrolment, scopes: [] }],
   ];
-  for (const list of lists) {
-    const { gateway } = makeStack({ MANDATE_SIGNERS: JSON.stringify(list) });
-    const { gateway: honest } = makeStack({ MANDATE_SIGNERS: JSON.stringify([enrolment]) });
-    const request = () =>
-      new Request(`${ORIGIN}/v1/collections`, {
-        method: "POST",
-        headers: { "x-mandate-proof": btoa(JSON.stringify({ root: { public_key_jwk: { x: "x", y: "y" } } })) },
-        body: JSON.stringify({ serviceUserNumber: "990001", reference: "STW-0004417201" }),
-      });
-    expect((await gateway(request())).status).toBe(503);
-    expect((await honest(request())).status).toBe(403);
-  }
+  for (const signers of unreadable) expect((await signIn(signers)).status).toBe(503);
 });

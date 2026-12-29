@@ -2,14 +2,14 @@ import { collectScope } from "@open-trent-payments/gateway/scopes";
 import { describeReply, describeToolReply } from "./replies.ts";
 import type { Scenario } from "./scenario.ts";
 import { delegate, makeRequestKey, makeSigner, withMandate } from "./signer.ts";
-import { CAP, collectionRequest, collectionTool, DEBTS, makeWorld, OWN, paymentOf, SUN } from "./world.ts";
+import { CAP, collectionRequest, collectionTool, DEBTS, makeWorld, OWN, paymentOf, SUN, tokenOf, withToken } from "./world.ts";
 
 export const forgedMandate: Scenario = {
   id: "forged-mandate",
   title: "Money moves only on a mandate the customer's own passkey signed, for exactly this request",
   async run(host, { control, attack }) {
     const world = await makeWorld(host.start);
-    const { customer, key, mandate, gateway, send, ledgerCalls } = world;
+    const { customer, key, mandate, withCustomerToken, send, secrets, ledgerCalls } = world;
     const scopes = [collectScope(SUN, OWN, CAP)];
     const january = paymentOf(DEBTS.january);
     const [stranger, thief] = [await makeSigner(scopes, customer.memberId), await makeRequestKey()];
@@ -19,11 +19,11 @@ export const forgedMandate: Scenario = {
     const raised = { ...mandate, root: { ...mandate.root, request: { ...request, scopes: [collectScope(SUN, OWN, 9000)] } } };
     const extended = { ...mandate, root: { ...mandate.root, request: { ...request, exp: request.exp + 86_400 } } };
     const refusals: ReadonlyArray<readonly [string, string, () => Promise<Response>]> = [
-      ["no mandate at all", "missing_proof", () => gateway(collectionRequest(january))],
+      ["no mandate at all", "missing_proof", () => withCustomerToken(collectionRequest(january))],
       [
         "a mandate that is not one",
         "invalid_format",
-        () => gateway(new Request(collectionRequest(january), { headers: { "x-mandate-proof": "e30" } })),
+        () => withCustomerToken(new Request(collectionRequest(january), { headers: { "x-mandate-proof": "e30" } })),
       ],
       ["a stranger's passkey under the customer's name", "unknown_signer", () => send(collectionRequest(january), forged, thief)],
       [
@@ -49,7 +49,7 @@ export const forgedMandate: Scenario = {
         "pop_body_mismatch",
         async () => {
           const { headers } = await withMandate(collectionRequest(january), mandate, key);
-          return gateway(new Request(collectionRequest(paymentOf(DEBTS.february)), { headers }));
+          return withCustomerToken(new Request(collectionRequest(paymentOf(DEBTS.february)), { headers }));
         },
       ],
       [
@@ -57,7 +57,7 @@ export const forgedMandate: Scenario = {
         "pop_request_mismatch",
         async () => {
           const { headers } = await withMandate(collectionTool(january), mandate, key);
-          return gateway(new Request(collectionRequest(january), { headers }));
+          return withCustomerToken(new Request(collectionRequest(january), { headers }));
         },
       ],
       [
@@ -76,13 +76,16 @@ export const forgedMandate: Scenario = {
     ];
     for (const [name, reason, reply] of refusals) attack(name, `403 ${reason}`, await describeReply(await reply()));
     attack("a forgery over MCP", "tool error unknown_signer", await describeToolReply(await send(collectionTool(january), forged, thief)));
-    const unenrolled = host.start({ MANDATE_SIGNERS: "" });
-    attack(
-      "a gateway that knows no signers",
-      "503 mandate_signers_unconfigured",
-      await describeReply(await unenrolled.gateway(await withMandate(collectionRequest(january), mandate, key))),
-    );
-    attack("calls that reached the ledger", "0", String(ledgerCalls() + unenrolled.ledgerCalls()));
+    for (const [name, unset, code] of [
+      ["a gateway that knows no signers", "MANDATE_SIGNERS", "mandate_signers_unconfigured"],
+      ["a gateway with no key for tokens", "SESSION_SIGNING_KEY", "session_signing_key_unconfigured"],
+    ] as const) {
+      const bare = host.start({ ...secrets, [unset]: "" });
+      const sent = withToken(await withMandate(collectionRequest(january), mandate, key), await tokenOf(world, customer));
+      attack(name, `503 ${code}`, await describeReply(await bare.gateway(sent)));
+      attack(`${name}: calls that reached its ledger`, "0", String(bare.ledgerCalls()));
+    }
+    attack("calls that reached the ledger", "0", String(ledgerCalls()));
 
     control("what the customer owes", "200 owed, owed, owed, owed", await describeReply(await world.asCustomer(collectionRequest())));
     control("the customer's own payment", "200 in-progress", await describeReply(await world.asCustomer(collectionRequest(january))));

@@ -10,13 +10,13 @@ export const duplicateDrain: Scenario = {
   title: "However often a debt is asked for, the customer pays it once",
   async run(host, { control, attack }) {
     const world = await makeWorld(host.start);
-    const { mandate, key, gateway, asCustomer, bounce, settle, paid } = world;
+    const { mandate, key, withCustomerToken, asCustomer, bounce, settle, paid } = world;
     const { january } = DEBTS;
     const payment = paymentOf(january);
 
     const first = await withMandate(collectionRequest(payment), mandate, key);
     const captured = { method: "POST", headers: first.headers, body: await first.text() };
-    const replay = async () => describeReply(await gateway(new Request(first.url, captured)));
+    const replay = async () => describeReply(await withCustomerToken(new Request(first.url, captured)));
 
     const rush = await Promise.all(
       Array.from({ length: AT_ONCE }, async (_, i) =>

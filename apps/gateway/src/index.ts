@@ -10,13 +10,13 @@ export type RawScheduleQuery = unknown;
 export const apiDoor = defineDoor({
   door: "srn:door:open-trent-payments-gateway/api",
   accepts: ["srn:obj:kraken/schedule-query#raw", "srn:obj:payments/mandate#presented", "srn:obj:bacs/return-event#raw"],
-  open: { because: "public Direct Debit schedule lookup of invented accounts; collecting needs a passkey-signed Mandate" },
+  open: { because: "public Direct Debit schedule lookup of invented accounts; collecting needs an access token and a passkey-signed Mandate" },
 });
 
 export const mcpDoor = defineDoor({
   door: "srn:door:open-trent-payments-gateway/mcp",
   accepts: ["srn:obj:kraken/schedule-query#raw", "srn:obj:payments/mandate#presented"],
-  open: { because: "public schedule, bank detail and file checks; collecting and reading the books need a passkey-signed Mandate" },
+  open: { because: "public schedule, bank detail and file checks; collecting and reading the books need an access token and a passkey-signed Mandate" },
 });
 
 export const bacsIngestClient = defineClient({
@@ -41,6 +41,7 @@ export default Hera.worker<GatewayEnv, { fetch(req: Request, env: GatewayEnv): R
         return Response.json({
           ok: true,
           service: SERVICE,
+          signingConfigured: Boolean(env.SESSION_SIGNING_KEY),
           signersConfigured: Boolean(env.MANDATE_SIGNERS),
           bacsBound: Boolean(env.BACS_INGEST),
           krakenBound: Boolean(env.KRAKEN),

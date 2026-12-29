@@ -18,6 +18,10 @@ const KnownScope = Schema.String.check(
 );
 
 const Signer = Schema.Struct({
+  /** Whose access token has to come with the signer's mandates. */
+  clientId: text(128),
+  /** Lower-case hex SHA-256 of the client's secret. The secret itself is never stored. */
+  secretSha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
   /** The `member_id` the signer signs as. */
   memberId: text(128),
   publicKey: Schema.Struct({ x: Coordinate, y: Coordinate }),
@@ -28,12 +32,15 @@ const Signer = Schema.Struct({
   scopes: Schema.Array(KnownScope).check(Schema.isMinLength(1)),
 });
 
-/** Two entries for one passkey would leave it to their order which one applies. */
+/** Two entries for one client or passkey would leave it to their order which one applies. */
 const Signers = Schema.fromJsonString(
   Schema.Array(Signer).check(
     Schema.makeFilter(
-      (signers: ReadonlyArray<typeof Signer.Type>) => new Set(signers.map(({ publicKey: { x, y } }) => `${x}.${y}`)).size === signers.length,
-      { expected: "no passkey listed twice" },
+      (signers: ReadonlyArray<typeof Signer.Type>) =>
+        [new Set(signers.map(({ clientId }) => clientId)), new Set(signers.map(({ publicKey: { x, y } }) => `${x}.${y}`))].every(
+          ({ size }) => size === signers.length,
+        ),
+      { expected: "no client or passkey listed twice" },
     ),
   ),
 );

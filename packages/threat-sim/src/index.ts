@@ -6,6 +6,7 @@ import { fileTamper } from "./file-tamper.ts";
 import { floatSalami } from "./float-salami.ts";
 import { forgedMandate } from "./forged-mandate.ts";
 import type { Scenario } from "./scenario.ts";
+import { tokenlessMandate } from "./tokenless-mandate.ts";
 
 export * from "./replies.ts";
 export * from "./scenario.ts";
@@ -14,6 +15,7 @@ export * from "./world.ts";
 
 export const SCENARIOS: ReadonlyArray<Scenario> = [
   forgedMandate,
+  tokenlessMandate,
   capEscape,
   booksSnoop,
   fileTamper,
