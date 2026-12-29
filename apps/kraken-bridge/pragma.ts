@@ -18,5 +18,10 @@ export default defineService("open-trent-payments-kraken-bridge", {
       accepts: ["srn:obj:kraken/schedule-query#raw"],
       allowedCallers: ["open-trent-payments-gateway"],
     }),
+    returns: defineDoor({
+      door: "srn:door:open-trent-payments-kraken-bridge/returns",
+      exposure: "queue",
+      accepts: ["srn:obj:bacs/return-event#reconciled"],
+    }),
   },
 });

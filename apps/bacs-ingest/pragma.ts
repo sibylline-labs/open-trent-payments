@@ -1,11 +1,20 @@
-import { defineClient, defineDoor, defineKey, defineService } from "@sibylline-labs/pragma";
-import { IngestWorker } from "@sibylline-labs/pragma/arch";
+import { defineClient, defineDoor, defineDurableObject, defineKey, defineService } from "@sibylline-labs/pragma";
+import { IngestWorker, OrgTenant } from "@sibylline-labs/pragma/arch";
 import { BacsReturnEvent } from "../../pragma.ts";
 
 export default defineService("open-trent-payments-bacs-ingest", {
   archetype: IngestWorker,
-  owns: { objects: [BacsReturnEvent] },
-  keys: [defineKey({ name: "BACS_BUREAU_TOKEN", category: "vendor" })],
+  tenant: OrgTenant,
+  owns: {
+    objects: [BacsReturnEvent],
+    durableObjects: [
+      defineDurableObject({ binding: "BacsReturnStore", className: "BacsReturnStore", jurisdiction: "us" }),
+    ],
+  },
+  keys: [
+    defineKey({ name: "BACS_BUREAU_TOKEN", category: "vendor" }),
+    defineKey({ name: "BACS_BUREAU_URL", category: "routing" }),
+  ],
   vendors: ["bacs/service/bacstel-ip"],
   doors: {
     poll: defineDoor({
@@ -18,11 +27,6 @@ export default defineService("open-trent-payments-bacs-ingest", {
       entrypoint: "BacsIngestEntrypoint",
       accepts: ["srn:obj:bacs/return-event#raw"],
       allowedCallers: ["open-trent-payments-gateway"],
-    }),
-    reconcile: defineDoor({
-      door: "srn:door:open-trent-payments-bacs-ingest/reconcile",
-      exposure: "queue",
-      accepts: ["srn:obj:bacs/return-event#reconciled"],
     }),
   },
   clients: {

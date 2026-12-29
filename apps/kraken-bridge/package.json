@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "verify:bulk-change": "bun scripts/verify-bulk-change.ts"
+  },
   "dependencies": {
     "@open-trent-payments/payments-core": "workspace:*"
   }
