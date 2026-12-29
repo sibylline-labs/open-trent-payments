@@ -14,7 +14,8 @@
     "lint:pragma": "bunx pragma lint . --strict",
     "lint:rules": "ast-grep scan && ast-grep test --skip-snapshot-tests",
     "graph": "bunx pragma graph . --format mermaid",
-    "test": "bun test"
+    "test": "bun test",
+    "threat-sim": "bun scripts/threat-sim.ts"
   },
   "dependencies": {
     "@sibylline-labs/hera": "0.4.1",

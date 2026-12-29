@@ -6,6 +6,7 @@ export default defineConfig({
     compatibilityDate: "2026-07-01",
     entrypoint: "src/index.ts",
     env: {
+      MODULUS_DATA: bindings.kv(),
       BACS_INGEST: bindings.worker({ worker: "open-trent-payments-bacs-ingest", exportName: "BacsIngestEntrypoint" }),
       KRAKEN: bindings.worker({ worker: "open-trent-payments-kraken-bridge", exportName: "KrakenEntrypoint" }),
       COLLECTIONS: bindings.worker({ worker: "open-trent-payments-collections", exportName: "CollectionsEntrypoint" }),

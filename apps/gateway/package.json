@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./scopes": "./src/scopes.ts"
+  },
   "dependencies": {
     "@open-trent-payments/payments-core": "workspace:*"
   }
