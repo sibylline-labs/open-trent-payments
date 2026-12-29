@@ -43,7 +43,7 @@ describe("return events", () => {
     expect(queue.sent[0]).toMatchObject({ obj: "srn:obj:bacs/return-event#reconciled", payload: { source: "fixture" } });
   });
 
-  // admits: security: the parsers return payer bank details, which must not reach the queue.
+  // admits: boundary-io: the parsers return payer bank details, which must not reach the queue.
   test("puts no payer name, sort code or account number on the queue", async () => {
     const { queue, deliver } = pipeline();
     await deliver(FIXTURE_REPORTS);
