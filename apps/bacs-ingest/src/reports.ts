@@ -1,7 +1,16 @@
-/** Reads the four Bacs return reports into advices. Money becomes whole pence without passing through a fraction. */
-import { type Pence, pence } from "@open-trent-payments/payments-core";
+/** Turns what the `payments-core` report parsers read into advices. */
+import {
+  BacsError,
+  type BacsErrorCode,
+  parseAddacsReport,
+  parseAruddReport,
+  parseAuddisReport,
+  parseDdicaReport,
+} from "@open-trent-payments/payments-core";
+import { Result } from "effect";
+// An event id includes the ARUDD advice number, which `parseAruddReport` does not return.
+import { descendants, parseXml, type XmlElement } from "../../../packages/payments-core/src/xml.ts";
 import type { ReportType } from "./contract.ts";
-import { childText, findAll, parseXml, type XmlElement } from "./xml.ts";
 
 export interface RawBacsReport {
   readonly fileName: string;
@@ -15,127 +24,80 @@ export interface Advice {
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
-export type RefusalReason = "malformed_xml" | "wrong_report_type" | "no_advices" | "totals_disagree" | "invalid_advice";
+export type RefusalReason = BacsErrorCode | "invalid_advice";
 export type ReadReport =
   | { readonly ok: true; readonly advices: ReadonlyArray<Advice> }
   | { readonly ok: false; readonly reason: RefusalReason };
 
-const refuse = (reason: RefusalReason): ReadReport => ({ ok: false, reason });
+type Read = Result.Result<ReadonlyArray<Advice>, BacsError>;
 
-/** Exactly two decimals, such as `48.75`. A whole number could mean pounds or pence, so it is refused. */
-function poundsToPence(text: string | undefined): Pence | undefined {
-  const match = /^(\d{1,9})\.(\d{2})$/.exec(text ?? "");
-  return match === null ? undefined : pence(Number(`${match[1]}${match[2]}`));
-}
-
-/** `NaN` when any value is missing, which equals no stated total. */
-const sumOf = (values: ReadonlyArray<Pence | undefined>) =>
-  values.reduce<number>((sum, value) => sum + (value ?? Number.NaN), 0);
-
-function readArudd(report: XmlElement): ReadReport {
-  const header = findAll(report, "Header")[0]?.attributes;
-  const sun = findAll(report, "ServiceLicenseInformation")[0]?.attributes.get("userNumber");
-  const effectiveOn = header?.get("currentProcessingDate");
-  const advices: Array<Advice> = [];
-
-  for (const account of findAll(report, "OriginatingAccountRecord")) {
-    const items = findAll(account, "ReturnedDebitItem").map(({ attributes }) => {
-      const amountPence = attributes.get("currency") === "GBP" ? poundsToPence(attributes.get("valueOf")) : undefined;
+// Advices are built field by field: the parsers also return payer names and bank details, which stay here.
+function readArudd(xml: string, root: XmlElement): Read {
+  const adviceNumber = descendants(root, "Header")[0]?.attributes.get("adviceNumber");
+  return Result.map(parseAruddReport(xml), ({ serviceUserNumber, processingDay, returns }) =>
+    returns.map((item) => {
       const fields = {
-        sun,
-        effectiveOn,
-        reference: attributes.get("ref")?.trim(),
-        // Four characters on the wire; only the first is the scheme's reason code.
-        reasonCode: attributes.get("returnCode")?.[0],
-        transactionCode: attributes.get("transCode"),
-        collectedOn: attributes.get("originalProcessingDate"),
-        amountPence,
+        sun: serviceUserNumber,
+        effectiveOn: processingDay,
+        reference: item.reference,
+        reasonCode: item.reasonCode,
+        transactionCode: item.transactionCode,
+        collectedOn: item.originalProcessingDay,
+        amountPence: item.amountPence,
       };
-      const { reference, reasonCode, transactionCode, collectedOn } = fields;
-      const identity = [header?.get("adviceNumber"), effectiveOn, reference, transactionCode, collectedOn, reasonCode, amountPence];
+      const { effectiveOn, reference, transactionCode, collectedOn, reasonCode, amountPence } = fields;
+      const identity = [adviceNumber, effectiveOn, reference, transactionCode, collectedOn, reasonCode, amountPence];
       return { identity, fields };
-    });
-    const stated = findAll(account, "Totals")[0]?.attributes;
-    if (
-      stated !== undefined &&
-      (Number(stated.get("numberOf")) !== items.length ||
-        sumOf(items.map(({ fields }) => fields.amountPence)) !== poundsToPence(stated.get("valueOf")))
-    ) {
-      return refuse("totals_disagree");
-    }
-    advices.push(...items);
-  }
-  // A returned debit outside an account record would otherwise go missing without a trace.
-  if (advices.length !== findAll(report, "ReturnedDebitItem").length) return refuse("malformed_xml");
-  return { ok: true, advices };
+    }),
+  );
 }
 
-/** `record-type` on an AUDDIS return: which kind of instruction the service user had sent. */
-const RETURNED_INSTRUCTIONS: Readonly<Record<string, string>> = { N: "0N", D: "0C", S: "0S" };
-const instructionOf = ({ attributes }: XmlElement) => RETURNED_INSTRUCTIONS[attributes.get("record-type") ?? ""];
-
-function readMessagingAdvices(root: XmlElement, reportType: ReportType): ReadReport {
-  const items = findAll(root, "MessagingAdvice");
-  // Both reports share an element, and the same reason code means different things in each.
-  if (items.some((item) => (instructionOf(item) !== undefined) !== (reportType === "AUDDIS"))) {
-    return refuse("wrong_report_type");
-  }
-  const advices = items.map((item) => {
-    const { attributes } = item;
-    const fields = {
-      sun: attributes.get("user-number"),
-      effectiveOn: attributes.get("effective-date"),
-      reference: attributes.get("reference")?.trim(),
-      reasonCode: attributes.get("reason-code"),
-      ...(reportType === "AUDDIS" ? { instructionCode: instructionOf(item) } : {}),
-    };
-    return { identity: [attributes.get("aosn"), fields.effectiveOn, fields.reference, fields.reasonCode], fields };
-  });
-  return { ok: true, advices };
+function messagingAdvice(
+  advice: Result.Result.Success<ReturnType<typeof parseAddacsReport>>[number] | AuddisParsed,
+): Advice {
+  const fields = {
+    sun: advice.serviceUserNumber,
+    effectiveOn: advice.effectiveDate,
+    reference: advice.reference,
+    reasonCode: advice.reasonCode,
+    ...("returnedCode" in advice ? { instructionCode: advice.returnedCode } : {}),
+  };
+  return {
+    identity: [advice.otherAttributes["aosn"], fields.effectiveOn, fields.reference, fields.reasonCode],
+    fields,
+  };
 }
+type AuddisParsed = Result.Result.Success<ReturnType<typeof parseAuddisReport>>[number];
 
 /** `SeqNo` opens with the advice date, as `YYYYMMDD`. */
-function sequenceDate(sequence: string | undefined): string | undefined {
-  return /^\d{8}/.exec(sequence ?? "")?.[0].replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+function sequenceDate(sequence: string): string | undefined {
+  return /^\d{8}/.exec(sequence)?.[0].replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
 }
 
-function readDdica(root: XmlElement): ReadReport {
-  const advices: Array<Advice> = [];
-  for (const claim of findAll(root, "DDICAdvice")) {
-    const sequence = childText(claim, "SeqNo");
-    const debits = findAll(claim, "DDCollection").map((debit) => ({
-      collectedOn: childText(debit, "DateOfDirectDebit"),
-      amountPence: poundsToPence(childText(debit, "Amount")),
-    }));
-    const listed = sumOf(debits.map(({ amountPence }) => amountPence));
-    const claimed = poundsToPence(childText(claim, "TotalAmount")) ?? Number.NaN;
-    // A claim spread over several advices states the whole claim's total on each.
-    const agrees = childText(claim, "NoOfAdvForClaim") === "1" ? listed === claimed : listed <= claimed;
-    if (debits.length === 0 || !agrees) return refuse("totals_disagree");
-    for (const debit of debits) {
-      advices.push({
-        identity: [sequence, childText(claim, "PayingBankReference"), debit.collectedOn, debit.amountPence],
+function readDdica(xml: string): Read {
+  return Result.map(parseDdicaReport(xml), ({ claims }) =>
+    claims.flatMap((claim) =>
+      claim.collections.map(({ collectedOn, amountPence }) => ({
+        identity: [claim.sequenceNumber, claim.payingBankReference, collectedOn, amountPence],
         fields: {
-          sun: childText(claim, "SUNumber"),
-          effectiveOn: sequenceDate(sequence),
-          reference: childText(claim, "SUReference"),
-          reasonCode: childText(claim, "ReasonCode"),
-          ...debit,
+          sun: claim.serviceUserNumber,
+          effectiveOn: sequenceDate(claim.sequenceNumber),
+          reference: claim.reference,
+          reasonCode: claim.reasonCode,
+          collectedOn,
+          amountPence,
         },
-      });
-    }
-  }
-  const [report] = findAll(root, "NewAdvices");
-  const total = report && childText(report, "TotalValueOfDebits");
-  const count = report && childText(report, "TotalNumberOfNewAdvices");
-  if (
-    (count !== undefined && Number(count) !== findAll(root, "DDICAdvice").length) ||
-    (total !== undefined && sumOf(advices.map(({ fields }) => fields["amountPence"] as Pence)) !== poundsToPence(total))
-  ) {
-    return refuse("totals_disagree");
-  }
-  return { ok: true, advices };
+      })),
+    ),
+  );
 }
+
+const READERS: Readonly<Record<ReportType, (xml: string, root: XmlElement) => Read>> = {
+  ADDACS: (xml) => Result.map(parseAddacsReport(xml), (advices) => advices.map(messagingAdvice)),
+  ARUDD: readArudd,
+  AUDDIS: (xml) => Result.map(parseAuddisReport(xml), (advices) => advices.map(messagingAdvice)),
+  DDICA: readDdica,
+};
 
 /** The element that only this kind of report holds. AUDDIS and ADDACS share one. */
 const ADVICE_ELEMENT = {
@@ -147,11 +109,14 @@ const ADVICE_ELEMENT = {
 
 /** A report is read whole or refused whole, so a damaged file never loses part of its returns quietly. */
 export function readReport({ reportType, xml }: RawBacsReport): ReadReport {
-  const root = parseXml(xml);
-  if (root === null) return refuse("malformed_xml");
-  const kinds = new Set(Object.values(ADVICE_ELEMENT).filter((name) => findAll(root, name).length > 0));
-  if (kinds.size === 0) return refuse("no_advices");
-  if (kinds.size > 1 || !kinds.has(ADVICE_ELEMENT[reportType])) return refuse("wrong_report_type");
-  if (reportType === "ARUDD") return readArudd(root);
-  return reportType === "DDICA" ? readDdica(root) : readMessagingAdvices(root, reportType);
+  const read = Result.flatMap(parseXml(xml), (root): Read => {
+    // Each parser reads only its own element, so another report's advices would be dropped without a trace.
+    const foreign = Object.values(ADVICE_ELEMENT).some(
+      (name) => name !== ADVICE_ELEMENT[reportType] && descendants(root, name).length > 0,
+    );
+    return foreign
+      ? Result.fail(new BacsError({ code: "wrong-report", message: "The file holds another report's advices" }))
+      : READERS[reportType](xml, root);
+  });
+  return Result.isSuccess(read) ? { ok: true, advices: read.success } : { ok: false, reason: read.failure.code };
 }

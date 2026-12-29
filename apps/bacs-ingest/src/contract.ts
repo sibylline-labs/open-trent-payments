@@ -1,7 +1,13 @@
 import * as Schema from "effect/Schema";
 import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera";
 import { HeraSchema, OrgId } from "@sibylline-labs/hera/schema";
-import type { Pence } from "@open-trent-payments/payments-core";
+import {
+  ADDACS_REASONS,
+  ARUDD_REASONS,
+  AUDDIS_REASONS,
+  DDICA_REASONS,
+  type Pence,
+} from "@open-trent-payments/payments-core";
 
 /** The queue object every message on `payment-events` carries. */
 export const RETURN_EVENT = "srn:obj:bacs/return-event#reconciled";
@@ -44,6 +50,10 @@ export const PenceAmount = Schema.declare(
 /** Direct Debit Instruction reference: 6 to 18 characters of the Bacs set. */
 export const InstructionReference = Schema.String.check(Schema.isPattern(/^[A-Z0-9][A-Z0-9 .&/-]{4,16}[A-Z0-9]$/));
 
+/** The codes a `payments-core` reason table defines, as the literals an event may carry. */
+const reasonCodes = <Table extends object>(table: Table) =>
+  Schema.Literals(Object.keys(table) as Array<`${keyof Table & (string | number)}`>);
+
 const common = {
   type: Schema.Literal("bacs.return"),
   version: Schema.Literal(1),
@@ -66,9 +76,7 @@ const returnedPayment = {
 export const AuddisReturn = Schema.Struct({
   ...common,
   reportType: Schema.Literal("AUDDIS"),
-  reasonCode: Schema.Literals([
-    "1", "2", "3", "5", "6", "7", "B", "C", "F", "G", "H", "I", "K", "L", "M", "N", "O", "P", "Q",
-  ]),
+  reasonCode: reasonCodes(AUDDIS_REASONS),
   /** What was returned: a new instruction, a cancellation or a conversion. */
   instructionCode: Schema.Literals(["0N", "0C", "0S"]),
 });
@@ -77,7 +85,7 @@ export const AuddisReturn = Schema.Struct({
 export const AddacsReturn = Schema.Struct({
   ...common,
   reportType: Schema.Literal("ADDACS"),
-  reasonCode: Schema.Literals(["0", "1", "2", "3", "B", "C", "D", "E", "R"]),
+  reasonCode: reasonCodes(ADDACS_REASONS),
 });
 
 /** A collection returned unpaid. */
@@ -85,7 +93,7 @@ export const AruddReturn = Schema.Struct({
   ...common,
   ...returnedPayment,
   reportType: Schema.Literal("ARUDD"),
-  reasonCode: Schema.Literals(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B"]),
+  reasonCode: reasonCodes(ARUDD_REASONS),
   transactionCode: Schema.Literals(["01", "17", "18", "19"]),
 });
 
@@ -94,7 +102,7 @@ export const DdicaReturn = Schema.Struct({
   ...common,
   ...returnedPayment,
   reportType: Schema.Literal("DDICA"),
-  reasonCode: Schema.Literals(["1", "2", "3", "4", "5", "6", "7", "8"]),
+  reasonCode: reasonCodes(DDICA_REASONS),
 });
 
 /**
