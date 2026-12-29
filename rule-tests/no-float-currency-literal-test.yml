@@ -1,0 +1,7 @@
+id: no-float-currency-literal
+valid:
+  - "const totalPence = debitPence + adjustmentPence;"
+  - "const halfPence = Math.floor(debitPence / 2);"
+invalid:
+  - "const gbp = debitPence / 100;"
+  - "const pence = Math.round(gbp * 100);"
