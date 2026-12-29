@@ -79,8 +79,11 @@ const EFFECTS: { readonly [T in BacsReturnEvent["reportType"]]: { readonly [R in
   },
 };
 
-const effectOf = (event: BacsReturnEvent) =>
-  (EFFECTS[event.reportType] as Readonly<Record<string, Effect>>)[event.reasonCode] ?? null;
+function effectOf(event: BacsReturnEvent): Effect {
+  // Our own cancellation came back, so the payer's bank may still hold the instruction as live.
+  if (event.reportType === "AUDDIS" && event.instructionCode === "0C") return OUR_ERROR;
+  return (EFFECTS[event.reportType] as Readonly<Record<string, Effect>>)[event.reasonCode] ?? null;
+}
 
 const isLater = (a: BacsReturnEvent, b: BacsReturnEvent) =>
   a.effectiveOn === b.effectiveOn ? a.eventId > b.eventId : a.effectiveOn > b.effectiveOn;

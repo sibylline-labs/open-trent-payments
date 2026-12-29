@@ -18,10 +18,18 @@ const edited = (fileName: string, from: string, to: string): RawBacsReport => {
 };
 
 describe("Bacs report reader", () => {
-  // admits: boundary-io: ARUDD states pounds and DDICA states pence; one shared parser would be out a hundredfold.
-  test("reads each report's own money unit as whole pence", () => {
+  // admits: boundary-io: reports state pounds, and published samples disagree on it; a wrong guess is out a hundredfold.
+  test("reads pounds as whole pence, and refuses an amount that could be either", () => {
     expect(amounts(fixture("arudd-990001"))).toEqual([4875, 3620]);
     expect(amounts(fixture("ddica"))).toEqual([4200, 4250]);
+    const wholeNumbers = fixture("ddica").xml.replaceAll(/(\d+)\.(\d\d)</g, "$1$2<");
+    expect(amounts({ ...fixture("ddica"), xml: wholeNumbers })).toBe("totals_disagree");
+  });
+
+  // admits: boundary-io: a claim split over advices repeats its whole total on each, which is not a disagreement.
+  test("accepts one part of a split indemnity claim", () => {
+    const split = edited("ddica", "<NoOfAdvForClaim>1<", "<NoOfAdvForClaim>2<").xml.replace("<TotalAmount>84.50<", "<TotalAmount>120.00<");
+    expect(amounts({ ...fixture("ddica"), xml: split })).toEqual([4200, 4250]);
   });
 
   // admits: boundary-io: a cut or altered file must be refused whole, since a lost return leaves money unaccounted for.
@@ -32,7 +40,11 @@ describe("Bacs report reader", () => {
       [edited("arudd-990001", 'valueOf="48.75"', 'valueOf="48.76"'), "totals_disagree"],
       [edited("arudd-990001", 'valueOf="48.75"', 'valueOf="48.7"'), "totals_disagree"],
       [edited("arudd-990001", 'numberOf="2"', 'numberOf="3"'), "totals_disagree"],
-      [edited("ddica", "<Amount>4200<", "<Amount>4100<"), "totals_disagree"],
+      [edited("ddica", "<Amount>42.00<", "<Amount>41.00<"), "totals_disagree"],
+      [edited("ddica", "<TotalValueOfDebits>84.50<", "<TotalValueOfDebits>84.51<"), "totals_disagree"],
+      [edited("ddica", "<TotalNumberOfNewAdvices>1<", "<TotalNumberOfNewAdvices>2<"), "totals_disagree"],
+      [{ ...fixture("auddis"), reportType: "ADDACS" }, "wrong_report_type"],
+      [{ ...fixture("addacs"), reportType: "AUDDIS" }, "wrong_report_type"],
       [edited("arudd-990001", "<BACSDocument>", '<!DOCTYPE x [<!ENTITY e "x">]><BACSDocument>'), "malformed_xml"],
       [{ ...arudd, reportType: "DDICA" }, "wrong_report_type"],
       [{ ...arudd, xml: "<BACSDocument><Data /></BACSDocument>" }, "no_advices"],

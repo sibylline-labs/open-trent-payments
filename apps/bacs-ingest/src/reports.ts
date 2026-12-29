@@ -22,21 +22,15 @@ export type ReadReport =
 
 const refuse = (reason: RefusalReason): ReadReport => ({ ok: false, reason });
 
-/** ARUDD states pounds and pence, such as `48.75`. */
+/** Exactly two decimals, such as `48.75`. A whole number could mean pounds or pence, so it is refused. */
 function poundsToPence(text: string | undefined): Pence | undefined {
   const match = /^(\d{1,9})\.(\d{2})$/.exec(text ?? "");
   return match === null ? undefined : pence(Number(`${match[1]}${match[2]}`));
 }
 
-/** DDICA states whole pence, such as `4875`. */
-function wholePence(text: string | undefined): Pence | undefined {
-  return /^\d{1,11}$/.test(text ?? "") ? pence(Number(text)) : undefined;
-}
-
-/** False when a value is missing or the sum differs from the stated total. */
-function sumsTo(values: ReadonlyArray<Pence | undefined>, total: Pence | undefined): boolean {
-  return total !== undefined && values.reduce<number>((sum, value) => sum + (value ?? Number.NaN), 0) === total;
-}
+/** `NaN` when any value is missing, which equals no stated total. */
+const sumOf = (values: ReadonlyArray<Pence | undefined>) =>
+  values.reduce<number>((sum, value) => sum + (value ?? Number.NaN), 0);
 
 function readArudd(report: XmlElement): ReadReport {
   const header = findAll(report, "Header")[0]?.attributes;
@@ -65,7 +59,7 @@ function readArudd(report: XmlElement): ReadReport {
     if (
       stated !== undefined &&
       (Number(stated.get("numberOf")) !== items.length ||
-        !sumsTo(items.map(({ fields }) => fields.amountPence), poundsToPence(stated.get("valueOf"))))
+        sumOf(items.map(({ fields }) => fields.amountPence)) !== poundsToPence(stated.get("valueOf")))
     ) {
       return refuse("totals_disagree");
     }
@@ -76,13 +70,24 @@ function readArudd(report: XmlElement): ReadReport {
   return { ok: true, advices };
 }
 
-function readMessagingAdvices(root: XmlElement): ReadReport {
-  const advices = findAll(root, "MessagingAdvice").map(({ attributes }) => {
+/** `record-type` on an AUDDIS return: which kind of instruction the service user had sent. */
+const RETURNED_INSTRUCTIONS: Readonly<Record<string, string>> = { N: "0N", D: "0C", S: "0S" };
+const instructionOf = ({ attributes }: XmlElement) => RETURNED_INSTRUCTIONS[attributes.get("record-type") ?? ""];
+
+function readMessagingAdvices(root: XmlElement, reportType: ReportType): ReadReport {
+  const items = findAll(root, "MessagingAdvice");
+  // Both reports share an element, and the same reason code means different things in each.
+  if (items.some((item) => (instructionOf(item) !== undefined) !== (reportType === "AUDDIS"))) {
+    return refuse("wrong_report_type");
+  }
+  const advices = items.map((item) => {
+    const { attributes } = item;
     const fields = {
       sun: attributes.get("user-number"),
       effectiveOn: attributes.get("effective-date"),
       reference: attributes.get("reference")?.trim(),
       reasonCode: attributes.get("reason-code"),
+      ...(reportType === "AUDDIS" ? { instructionCode: instructionOf(item) } : {}),
     };
     return { identity: [attributes.get("aosn"), fields.effectiveOn, fields.reference, fields.reasonCode], fields };
   });
@@ -100,11 +105,13 @@ function readDdica(root: XmlElement): ReadReport {
     const sequence = childText(claim, "SeqNo");
     const debits = findAll(claim, "DDCollection").map((debit) => ({
       collectedOn: childText(debit, "DateOfDirectDebit"),
-      amountPence: wholePence(childText(debit, "Amount")),
+      amountPence: poundsToPence(childText(debit, "Amount")),
     }));
-    if (debits.length === 0 || !sumsTo(debits.map((d) => d.amountPence), wholePence(childText(claim, "TotalAmount")))) {
-      return refuse("totals_disagree");
-    }
+    const listed = sumOf(debits.map(({ amountPence }) => amountPence));
+    const claimed = poundsToPence(childText(claim, "TotalAmount")) ?? Number.NaN;
+    // A claim spread over several advices states the whole claim's total on each.
+    const agrees = childText(claim, "NoOfAdvForClaim") === "1" ? listed === claimed : listed <= claimed;
+    if (debits.length === 0 || !agrees) return refuse("totals_disagree");
     for (const debit of debits) {
       advices.push({
         identity: [sequence, childText(claim, "PayingBankReference"), debit.collectedOn, debit.amountPence],
@@ -117,6 +124,15 @@ function readDdica(root: XmlElement): ReadReport {
         },
       });
     }
+  }
+  const [report] = findAll(root, "NewAdvices");
+  const total = report && childText(report, "TotalValueOfDebits");
+  const count = report && childText(report, "TotalNumberOfNewAdvices");
+  if (
+    (count !== undefined && Number(count) !== findAll(root, "DDICAdvice").length) ||
+    (total !== undefined && sumOf(advices.map(({ fields }) => fields["amountPence"] as Pence)) !== poundsToPence(total))
+  ) {
+    return refuse("totals_disagree");
   }
   return { ok: true, advices };
 }
@@ -137,5 +153,5 @@ export function readReport({ reportType, xml }: RawBacsReport): ReadReport {
   if (kinds.size === 0) return refuse("no_advices");
   if (kinds.size > 1 || !kinds.has(ADVICE_ELEMENT[reportType])) return refuse("wrong_report_type");
   if (reportType === "ARUDD") return readArudd(root);
-  return reportType === "DDICA" ? readDdica(root) : readMessagingAdvices(root);
+  return reportType === "DDICA" ? readDdica(root) : readMessagingAdvices(root, reportType);
 }

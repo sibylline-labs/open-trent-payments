@@ -74,6 +74,8 @@ describe("instruction state", () => {
     const answers = new Set([...orders(history)].map((order) => JSON.stringify(assessReturns(order))));
     expect(answers.size).toBe(1);
     expect(assessReturns(history).instruction.status).toBe("active");
+    const refusedCancellation = returned("AUDDIS", "6", "2027-01-20", { instructionCode: "0C" });
+    expect(assessReturns([refusedCancellation]).instruction).toEqual({ status: "suspended", nextStep: "check_submission" });
     const cancelledAgain = [...history, returned("ADDACS", "1", "2027-01-20")];
     expect(assessReturns(cancelledAgain).instruction).toEqual({ status: "cancelled", nextStep: "new_instruction" });
   });

@@ -99,18 +99,21 @@ export const FIXTURE_REPORTS: ReadonlyArray<RawBacsReport> = [
           <PayerAccount>00000014</PayerAccount>
           <PayerName>F TEST PAYER</PayerName>
           <NoOfAdvForClaim>1</NoOfAdvForClaim>
-          <TotalAmount>8450</TotalAmount>
+          <TotalAmount>84.50</TotalAmount>
           <DDCollections>
             <DDCollection>
               <DateOfDirectDebit>2026-11-05</DateOfDirectDebit>
-              <Amount>4200</Amount>
+              <Amount>42.00</Amount>
             </DDCollection>
             <DDCollection>
               <DateOfDirectDebit>2026-12-07</DateOfDirectDebit>
-              <Amount>4250</Amount>
+              <Amount>42.50</Amount>
             </DDCollection>
           </DDCollections>
         </DDICAdvice>
+        <TotalNumberOfNewAdvices>1</TotalNumberOfNewAdvices>
+        <TotalValueOfDebits>84.50</TotalValueOfDebits>
+        <DateOfDebit>2027-01-27</DateOfDebit>
       </NewAdvices>
     </Document>
   </Data>

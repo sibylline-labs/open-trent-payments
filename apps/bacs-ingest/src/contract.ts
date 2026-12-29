@@ -62,13 +62,15 @@ const returnedPayment = {
   collectedOn: IsoDate,
 };
 
-/** A Direct Debit Instruction the paying bank refused to set up. */
+/** An instruction message the paying bank sent back. */
 export const AuddisReturn = Schema.Struct({
   ...common,
   reportType: Schema.Literal("AUDDIS"),
   reasonCode: Schema.Literals([
     "1", "2", "3", "5", "6", "7", "B", "C", "F", "G", "H", "I", "K", "L", "M", "N", "O", "P", "Q",
   ]),
+  /** What was returned: a new instruction, a cancellation or a conversion. */
+  instructionCode: Schema.Literals(["0N", "0C", "0S"]),
 });
 
 /** An instruction amended, cancelled or reinstated at the payer's bank. */
