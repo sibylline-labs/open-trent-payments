@@ -43,11 +43,19 @@ describe("return events", () => {
     expect(queue.sent[0]).toMatchObject({ obj: "srn:obj:bacs/return-event#reconciled", payload: { source: "fixture" } });
   });
 
+  // admits: boundary-io: the parsers return payer bank details, which must not reach the queue.
+  test("puts no payer name, sort code or account number on the queue", async () => {
+    const { queue, deliver } = pipeline();
+    await deliver(FIXTURE_REPORTS);
+    expect(queue.sent).toHaveLength(8);
+    expect(JSON.stringify(queue.sent)).not.toMatch(/TEST PAYER|0000001[1-4]|0000002[12]|00-?00-?0[12]/);
+  });
+
   // admits: integration: two equal debits returned in one report are two returns, not a duplicate.
   test("keeps equal returns in one report apart", async () => {
     const { deliver } = pipeline();
-    const item = '<ReturnedDebitItem ref="STW-0001234567" transCode="17" returnCode="0205" originalProcessingDate="2027-01-05" valueOf="48.75" currency="GBP" />';
-    const xml = `<BACSDocument><Header adviceNumber="1" currentProcessingDate="2027-01-07" /><ServiceLicenseInformation userNumber="990001" /><OriginatingAccountRecord>${item}${item}</OriginatingAccountRecord></BACSDocument>`;
+    const item = '<ReturnedDebitItem ref="STW-0001234567" transCode="17" returnCode="0205" originalProcessingDate="2027-01-05" valueOf="48.75" currency="GBP"><PayerAccount number="00000011" sortCode="00-00-01" /></ReturnedDebitItem>';
+    const xml = `<BACSDocument><Header adviceNumber="1" currentProcessingDate="2027-01-07" /><ServiceLicenseInformation userNumber="990001" /><OriginatingAccountRecord>${item}${item}<Totals numberOf="2" valueOf="97.50" currency="GBP" /></OriginatingAccountRecord></BACSDocument>`;
     expect(await deliver([{ fileName: "twice.xml", reportType: "ARUDD", xml }])).toEqual({ added: 2, repeated: 0, failed: 0 });
   });
 

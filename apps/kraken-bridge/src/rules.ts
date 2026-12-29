@@ -2,8 +2,9 @@
  * What the Direct Debit scheme makes of a set of returns. Both answers depend on the set alone, never
  * on the order the returns arrived in, because the queue may repeat and reorder them.
  */
+import { addWorkingDays, parseIsoDate } from "@open-trent-payments/payments-core";
+import { Result } from "effect";
 import type { AruddReturn, BacsReturnEvent } from "../../bacs-ingest/src/contract.ts";
-import { addOneMonth, addWorkingDays } from "./calendar.ts";
 import type { InstructionState, Representation } from "./contract.ts";
 
 type Unpaid = typeof AruddReturn.Type;
@@ -112,13 +113,26 @@ const NOTICE_WORKING_DAYS = 5;
 /** The scheme sets no count, only the one-month limit. */
 const MAX_REPRESENTATIONS = 2;
 
+/** `null` when the count reaches a year whose bank holidays are not published. */
+function workingDaysAfter(day: string, count: number): string | null {
+  return Result.getOrNull(Result.flatMap(parseIsoDate(day), (date) => addWorkingDays(date, count)));
+}
+
+/** The same day next month, or that month's last day when it is shorter. */
+function addOneMonth(from: string): string {
+  const start = new Date(`${from}T00:00:00Z`);
+  const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 2, 0)).getUTCDate();
+  const day = Math.min(start.getUTCDate(), lastDay);
+  return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, day)).toISOString().slice(0, 10);
+}
+
 /**
  * Bacs lets a debit returned "refer to payer" be presented again, for the same amount, up to one month
  * after it was first presented. Any other reason needs the payer first.
  */
 function planRepresentation(unpaid: Unpaid, firstPresentedOn: string, attempt: number): Representation | null {
   if (unpaid.reasonCode !== "0" || attempt > MAX_REPRESENTATIONS) return null;
-  const presentOn = addWorkingDays(unpaid.effectiveOn, NOTICE_WORKING_DAYS);
+  const presentOn = workingDaysAfter(unpaid.effectiveOn, NOTICE_WORKING_DAYS);
   if (presentOn === null || presentOn > addOneMonth(firstPresentedOn)) return null;
   return { presentOn, amountPence: unpaid.amountPence, transactionCode: "18", attempt };
 }
