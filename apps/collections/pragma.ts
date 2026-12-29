@@ -1,4 +1,4 @@
-import { defineDoor, defineDurableObject, defineService } from "@sibylline-labs/pragma";
+import { defineClient, defineDoor, defineDurableObject, defineService } from "@sibylline-labs/pragma";
 import { OrgTenant } from "@sibylline-labs/pragma/arch";
 import { FinancialWorker } from "@sibylline-labs/pragma/finance";
 import { CollectionInstruction } from "../../pragma.ts";
@@ -12,6 +12,7 @@ export default defineService("open-trent-payments-collections", {
       defineDurableObject({ binding: "PaymentLedger", className: "PaymentLedger", jurisdiction: "us" }),
     ],
   },
+  vendors: ["openbanking/service/pisp"],
   doors: {
     collect: defineDoor({
       door: "srn:door:open-trent-payments-collections/collect",
@@ -20,6 +21,20 @@ export default defineService("open-trent-payments-collections", {
       allowedCallers: ["open-trent-payments-gateway"],
       money: true,
       mandateScope: { family: "utility:dd:collect", predicates: ["max_pence", "service_user_number"] },
+    }),
+    returns: defineDoor({
+      door: "srn:door:open-trent-payments-collections/returns",
+      exposure: "queue",
+      accepts: ["srn:obj:bacs/return-event#reconciled"],
+    }),
+  },
+  clients: {
+    openBanking: defineClient({
+      to: "srn:res:openbanking/service/pisp",
+      via: "https",
+      paymentRail: true,
+      maxRetries: 0,
+      amountFrom: "srn:obj:payments/collection#reserved",
     }),
   },
 });
