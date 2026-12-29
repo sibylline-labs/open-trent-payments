@@ -2,7 +2,16 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { getTenantStub, Hera, HeraError, type HeraRpcInvokeMeta, type OrgId } from "@sibylline-labs/hera";
 import { defineDoor } from "@sibylline-labs/hera/v1/descriptors";
 import { ReturnMessage, SERVICE_USERS, type ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
-import { type CollectionsBinding, RecoveryQuery, VrpCollection, VrpConsentRef, VrpConsentRequest } from "./contract.ts";
+import {
+  BankStatement,
+  CollectionFile,
+  type CollectionsBinding,
+  ReconciliationQuery,
+  RecoveryQuery,
+  VrpCollection,
+  VrpConsentRef,
+  VrpConsentRequest,
+} from "./contract.ts";
 import { PaymentLedger } from "./ledger.ts";
 import { openBanking } from "./port.ts";
 
@@ -77,6 +86,33 @@ export class CollectionsEntrypoint extends WorkerEntrypoint<CollectionsEnv> impl
       input: VrpCollection,
       handler: (input) => this.#ledger(input.mandate.serviceUserNumber).collectByVrp(input),
     })(collection, meta);
+  }
+
+  recordCollectionFile(file: CollectionFile, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({
+      name: "recordCollectionFile",
+      service: SERVICE,
+      input: CollectionFile,
+      handler: (input) => this.#ledger(input.sun).recordCollectionFile(input),
+    })(file, meta);
+  }
+
+  recordStatement(statement: BankStatement, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({
+      name: "recordStatement",
+      service: SERVICE,
+      input: BankStatement,
+      handler: (input) => this.#ledger(input.sun).recordStatement(input),
+    })(statement, meta);
+  }
+
+  reconciliation(query: ReconciliationQuery, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({
+      name: "reconciliation",
+      service: SERVICE,
+      input: ReconciliationQuery,
+      handler: (input) => this.#ledger(input.sun).reconciliation(input),
+    })(query, meta);
   }
 
   #ledger(sun: ServiceUserNumber) {

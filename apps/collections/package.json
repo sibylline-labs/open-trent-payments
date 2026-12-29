@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "dst:attest": "bun scripts/attest.ts"
+  },
   "dependencies": {
     "@open-trent-payments/payments-core": "workspace:*"
   }
