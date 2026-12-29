@@ -5,7 +5,7 @@ import { collectionRequest, collectionTool, DEBTS, makeWorld, OWN, paymentOf, SU
 
 const RULE = "no-float-currency-literal";
 
-/** One line of drift in each place that adds up money. */
+/** One line of drift for each pattern the rule knows, in the folders it watches. */
 const DRIFT = [
   ["packages/payments-core/src/planted.ts", "export const pounds = (pence: number) => pence / 100;"],
   ["packages/payments-core/src/planted.ts", "export const fee = (pence: number) => pence * 0.01;"],

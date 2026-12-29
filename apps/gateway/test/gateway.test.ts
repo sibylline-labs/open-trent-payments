@@ -59,6 +59,20 @@ describe("the MCP server", () => {
     expect((await postMcp({ id: 3, method: "initialize" }, { origin: "https://elsewhere.example" })).status).toBe(403);
   });
 
+  // admits: boundary-io: anyone can send these, and a 503 would report the sender's mistake as an outage of ours
+  test.each([
+    ["a method no header can carry", { method: "tools/\u4e2d" }],
+    ["a method with a line break", { method: "a\nb" }],
+    ["a tool name with a line break", { method: "tools/call", params: { name: "a\r\nx: y" } }],
+  ])("refuses %s as the sender's mistake", async (_name, message) => {
+    expect(await postMcp({ id: 1, ...message })).toMatchObject({ status: 400, body: { error: { code: -32600 } } });
+  });
+  test("refuses arguments nested too deep as the sender's mistake", async () => {
+    const depth = 100_000;
+    const body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dd_lookup_schedule","arguments":${"[".repeat(depth)}${"]".repeat(depth)}}}`;
+    expect((await makeStack({}).gateway(new Request(`${ORIGIN}/mcp`, { method: "POST", body }))).status).toBe(400);
+  });
+
   // admits: integration: the tool, the Kraken bridge and its refusals must agree across the binding
   test("reads an account's schedule, and says when there is none", async () => {
     expect(await callTool("dd_lookup_schedule", { accountId: "A-1A2B3C4D" })).toMatchObject({

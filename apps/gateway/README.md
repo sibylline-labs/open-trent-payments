@@ -47,12 +47,12 @@ The gateway answers 403 and does not call the collections Worker unless all of t
 
 `reason` says which one failed. The gateway then reads the customer's debts, and refuses a debt that is not theirs (404) or is for another amount (409). The [collections Worker](../collections/README.md) holds the total to the cap, and refuses what would pass it with a 403.
 
-Everything delegated from one mandate shares its cap. Ten agents with £50 each from a £50 mandate can collect £50 between them.
+Everything delegated from one mandate shares its cap. Ten agents with £50 each from a £50 mandate can collect £50 between them. An agent's own lower cap also counts what the others have collected, so to give two agents separate budgets, sign two mandates.
 
 Three limits to know about:
 
 - A mandate's `max_uses` is not counted. To end a mandate early, take the signer out of `MANDATE_SIGNERS`.
-- A captured request can be sent again for about a minute. A debt is still paid once: a repeat answers where it stands.
+- A captured request can be sent again for about a minute and a half. A debt is still paid once: a repeat answers where it stands.
 - A reference that holds a space or `&` cannot be named in a mandate, though Bacs allows both.
 
 ## MCP
@@ -73,7 +73,7 @@ A file's own totals show only a careless change, because whoever alters an amoun
 
 | Name | Holds |
 |---|---|
-| `MANDATE_SIGNERS` | a secret: a JSON list of `{ memberId, publicKey: { x, y }, rpId, origin, scopes }`. `scopes` are the most that passkey may sign, written as above. Unset or malformed answers 503 |
+| `MANDATE_SIGNERS` | a secret: a JSON list of `{ memberId, publicKey: { x, y }, rpId, origin, scopes }`. `scopes` are the most that one mandate from that passkey may allow, written as above. They do not limit how many mandates it signs. Unset or malformed answers 503 |
 | `MODULUS_DATA` | a KV namespace with Vocalink's [`VALACDOS.txt` and `SCSUBTAB.txt`](https://www.vocalink.com/tools/modulus-checking/) under those names. They are copyright, so they are not here. Without them the answer is `uncheckable`, never `valid` |
 
 A Worker secret holds 5 KB, which is about 15 signers. A service with real customers needs a store for them instead.

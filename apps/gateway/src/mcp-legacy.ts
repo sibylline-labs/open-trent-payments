@@ -28,8 +28,20 @@ export interface ServerInfo {
   readonly instructions: string;
 }
 
+const invalidRequest = (message: string) =>
+  Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status: 400 });
+
 /** A request for the current version's server, or the answer when none is needed. */
 export function toCurrentVersion(held: HttpRpcRequest, server: ServerInfo): Request | Response {
+  try {
+    return restate(held, server);
+  } catch {
+    // A method or tool name that no header can carry, or arguments nested too deep to write out again.
+    return invalidRequest("The message cannot be read");
+  }
+}
+
+function restate(held: HttpRpcRequest, server: ServerInfo): Request | Response {
   const headers = new Headers(held.headers.map(([name, value]): [string, string] => [name, value]));
   const unchanged = () => new Request(held.url, { method: held.method, headers, body: held.body });
   const version = headers.get("mcp-protocol-version");
@@ -37,10 +49,7 @@ export function toCurrentVersion(held: HttpRpcRequest, server: ServerInfo): Requ
   if (held.method !== "POST" || headers.has("origin") || (version !== null && !isOlder(version))) return unchanged();
   const decoded = decodeMessage(new TextDecoder().decode(held.body ?? new ArrayBuffer(0)));
   if (Result.isFailure(decoded)) {
-    return Response.json(
-      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Send one JSON-RPC message in each request" } },
-      { status: 400 },
-    );
+    return invalidRequest("Send one JSON-RPC message in each request");
   }
   const { id, method, params = {} } = decoded.success;
   if (id === undefined) return new Response(null, { status: 202 });

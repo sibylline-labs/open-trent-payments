@@ -1,4 +1,4 @@
-/** Whose passkeys the gateway knows, and the most each may sign, read from one secret. */
+/** Whose passkeys the gateway knows, and the most one mandate of each may allow, read from one secret. */
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -24,7 +24,7 @@ const Signer = Schema.Struct({
   /** Where the passkey was created: a signature made for any other site is refused. */
   rpId: text(253),
   origin: text(300),
-  /** The most this passkey may sign. A mandate that says more is held to this. */
+  /** The most one mandate of this passkey may allow. A mandate that says more is held to this. */
   scopes: Schema.Array(KnownScope).check(Schema.isMinLength(1)),
 });
 

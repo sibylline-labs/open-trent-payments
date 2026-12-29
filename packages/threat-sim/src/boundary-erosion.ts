@@ -12,14 +12,7 @@ const EROSIONS = [
     path: COLLECTIONS,
     from: /\n\s*mandateScope: .*\n/,
     to: "\n",
-    slugs: "finance-authority-widened, finance-mandate-required",
-  },
-  {
-    name: "the money door forgets the cap",
-    path: COLLECTIONS,
-    from: '"max_pence", ',
-    to: "",
-    slugs: "finance-authority-widened",
+    slugs: "finance-mandate-required",
   },
   {
     name: "the money door takes unverified mandates",
@@ -58,14 +51,21 @@ const EROSIONS = [
   },
 ] as const;
 
+const errorsIn = (repo: Readonly<Record<string, string>>): string =>
+  [...new Set(verifyVirtualRepo(repo).errors.map(({ slug }) => slug))].toSorted().join(", ");
+
 export const boundaryErosion: Scenario = {
   id: "boundary-erosion",
   title: "Loosening a declared boundary fails the build",
   async run(host, { control, attack }) {
     const files = await host.pragmaFiles();
-    const errorsIn = (repo: Readonly<Record<string, string>>) =>
-      [...new Set(verifyVirtualRepo(repo, { base: files }).errors.map(({ slug }) => slug))].toSorted().join(", ");
     control("the repository as it is", "clean", errorsIn(files) || "clean");
+    // Pragma sees a dropped predicate only beside the version before it, so the ones there must be are named here.
+    control(
+      "what the money door's mandate must name",
+      '"max_pence", "service_user_number"',
+      /mandateScope: \{.*predicates: \[(.*?)\]/.exec(files[COLLECTIONS] ?? "")?.[1] ?? "nothing",
+    );
     for (const { name, path, from, to, slugs } of EROSIONS) {
       const source = files[path] ?? "";
       const eroded = source.replace(from, to);

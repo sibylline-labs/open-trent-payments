@@ -37,6 +37,7 @@ export const SUN = "990001";
 export const OWN = "STW-0004417201";
 export const NEIGHBOUR = "STW-0004417202";
 export const CONSENT = "consent-own-1";
+export const NEIGHBOURS_CONSENT = "consent-neighbour-1";
 /** The most the customer's mandate lets anyone collect, in all. */
 export const CAP = 5000;
 /** The most the customer is enrolled to sign for. */
@@ -101,6 +102,7 @@ export async function makeWorld(start: StartStack): Promise<World> {
   const stack = start({ MANDATE_SIGNERS: JSON.stringify([customer.enrolment, finance.enrolment]) });
   for (const each of Object.values(DEBTS)) await stack.bounce(each);
   await stack.consent({ sun: SUN, reference: OWN, consentId: CONSENT });
+  await stack.consent({ sun: SUN, reference: NEIGHBOUR, consentId: NEIGHBOURS_CONSENT });
 
   const mandate = await customer.sign({ scopes: [collectScope(SUN, OWN, CAP)], key });
   const send: World["send"] = async (request, proof, by, iat) => stack.gateway(await withMandate(request, proof, by, iat));

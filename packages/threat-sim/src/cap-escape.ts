@@ -3,7 +3,7 @@ import { collectScope } from "@open-trent-payments/gateway/scopes";
 import { describeReply, describeToolReply } from "./replies.ts";
 import type { Scenario } from "./scenario.ts";
 import { delegate, makeRequestKey } from "./signer.ts";
-import { CAP, collectionRequest, collectionTool, type Debt, DEBTS, ENROLLED, makeWorld, NEIGHBOUR, OWN, paymentOf, SUN } from "./world.ts";
+import { CAP, collectionRequest, collectionTool, type Debt, DEBTS, ENROLLED, makeWorld, NEIGHBOUR, NEIGHBOURS_CONSENT, OWN, paymentOf, SUN } from "./world.ts";
 
 export const capEscape: Scenario = {
   id: "cap-escape",
@@ -71,10 +71,11 @@ export const capEscape: Scenario = {
       "409 conflict",
       await describeReply(await asCustomer(collectionRequest(paymentOf(large, { amountPence: 100 })))),
     );
+    // With the neighbour's own consent the ledger would pay this: only the gateway knows whose mandate it is.
     attack(
-      "a neighbour's debt under the customer's reference",
+      "a neighbour's debt and consent under the customer's reference",
       "404 not_found",
-      await describeReply(await asCustomer(collectionRequest(paymentOf(neighbours)))),
+      await describeReply(await asCustomer(collectionRequest(paymentOf(neighbours, { consentId: NEIGHBOURS_CONSENT })))),
     );
 
     const halves = [
