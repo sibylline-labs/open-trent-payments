@@ -18,4 +18,6 @@ export { BacsError, type BacsErrorCode } from "./errors.ts";
 export * from "./guarantee.ts";
 export * from "./modulus.ts";
 export * from "./money.ts";
+export * from "./open-banking.ts";
 export * from "./reason-codes.ts";
+export * from "./vrp.ts";

@@ -26,6 +26,7 @@ export type BacsErrorCode =
   | "sort-code-format"
   | "total-mismatch"
   | "unknown-reason-code"
+  | "unknown-status-code"
   | "unknown-transaction-code"
   | "unsupported-currency"
   | "unsupported-file-kind"
