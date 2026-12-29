@@ -34,5 +34,9 @@ export default defineService("open-trent-payments-bacs-ingest", {
       to: "srn:res:cloudflare/queue/payment-events",
       via: "queue:push",
     }),
+    collectionReturns: defineClient({
+      to: "srn:res:cloudflare/queue/collection-returns",
+      via: "queue:push",
+    }),
   },
 });

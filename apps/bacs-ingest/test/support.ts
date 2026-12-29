@@ -7,14 +7,17 @@ const { HeraTest } = await import("@sibylline-labs/hera/testing/durable-object")
 interface Harness {
   readonly instance: object;
   triggerAlarm(): Promise<unknown>;
+  setClock(timeMs: number): Promise<unknown>;
 }
+
+const START = 1_000;
 
 /** One in-memory object per brand, behind the namespace calls a Worker makes to reach it. */
 export function storesFor(StoreClass: unknown, env: object = {}) {
   const harnesses = new Map<string, Harness>(
     SERVICE_USER_LIST.map(({ orgId }) => [
       orgId,
-      HeraTest.makeTestTenantDoHarness(StoreClass as never, { orgId, env } as never) as unknown as Harness,
+      HeraTest.makeTestTenantDoHarness(StoreClass as never, { orgId, env, initialTimeMs: START } as never) as unknown as Harness,
     ]),
   );
   const namespace = {
@@ -26,6 +29,10 @@ export function storesFor(StoreClass: unknown, env: object = {}) {
     namespace,
     flush: async () => {
       for (const harness of harnesses.values()) await harness.triggerAlarm();
+    },
+    /** Moves every store's clock on, so a backed-off message falls due. */
+    advance: async (ms: number) => {
+      for (const harness of harnesses.values()) await harness.setClock(START + ms);
     },
   };
 }

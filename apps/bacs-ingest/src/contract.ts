@@ -9,7 +9,7 @@ import {
   type Pence,
 } from "@open-trent-payments/payments-core";
 
-/** The queue object every message on `payment-events` carries. */
+/** The queue object every message on `payment-events` and `collection-returns` carries. */
 export const RETURN_EVENT = "srn:obj:bacs/return-event#reconciled";
 
 /** Synthetic service users. Neither number is valid for live clearing. */
@@ -106,7 +106,7 @@ export const DdicaReturn = Schema.Struct({
 });
 
 /**
- * One advice from a Bacs report, as it travels on the `payment-events` queue. It carries no payer
+ * One advice from a Bacs report, as it travels on the `payment-events` and `collection-returns` queues. It carries no payer
  * name, sort code or account number. Delivery is at least once, so consumers drop repeats of `eventId`.
  */
 export const BacsReturnEvent = Schema.Union([AuddisReturn, AddacsReturn, AruddReturn, DdicaReturn]);

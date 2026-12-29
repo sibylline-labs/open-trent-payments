@@ -9,6 +9,7 @@ export default defineConfig({
     previewUrls: false,
     env: {
       PAYMENT_EVENTS: bindings.queue({ name: "payment-events" }),
+      COLLECTION_RETURNS: bindings.queue({ name: "collection-returns" }),
     },
     exports: {
       BacsReturnStore: exports.durableObject({ storage: "sqlite" }),
