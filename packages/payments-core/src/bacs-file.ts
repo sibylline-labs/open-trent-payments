@@ -92,7 +92,7 @@ export function buildStandard18File(file: Standard18File): Result.Result<string,
     }
     let debitTotal = pence(0);
     if (file.kind === "collection") {
-      debitTotal = sumPence(file.items.map((item) => item.amountPence));
+      debitTotal = yield* sumPence(file.items.map((item) => item.amountPence));
       if (debitTotal > MAX_RECORD_PENCE) {
         return yield* Result.fail(
           bacsError("amount-out-of-range", "The contra would pass £20,000,000.00; split the collection across files"),
@@ -179,7 +179,7 @@ export function parseStandard18File(text: string): Result.Result<Standard18File,
       }
     }
 
-    const debitTotal = sumPence(collections.map((item) => item.amountPence));
+    const debitTotal = yield* sumPence(collections.map((item) => item.amountPence));
     if (contra) {
       const isContra =
         contra.transactionCode === CONTRA_CODE &&
@@ -300,6 +300,9 @@ function readHeader(lines: ReadonlyArray<string>): Result.Result<HeaderFields, B
     const eof2 = yield* label("EOF2", lines.length - 2);
     yield* label("UTL1", lines.length - 1);
 
+    if (vol1[79] !== "1") {
+      return yield* Result.fail(bacsError("field-format", "The VOL1 label standard level must be 1", 1));
+    }
     const serialNumber = vol1.slice(4, 10);
     const serviceUserNumber = vol1.slice(41, 47);
     const namesServiceUser = (sun: string) => sun === serviceUserNumber || sun === "      ";

@@ -40,8 +40,8 @@ export interface AddacsAdvice extends MessagingAdvice {
 
 export interface AuddisAdvice extends MessagingAdvice {
   readonly reasonCode: AuddisReasonCode;
-  /** The instruction being returned, or null when the report does not say. */
-  readonly returnedCode: BacsInstructionCode | null;
+  /** The instruction being returned. */
+  readonly returnedCode: BacsInstructionCode;
 }
 
 export interface UnpaidDirectDebit {
@@ -85,7 +85,7 @@ export interface DdicaReport {
 export function parseAddacsReport(xml: string): Result.Result<ReadonlyArray<AddacsAdvice>, BacsError> {
   return parseItems(xml, "MessagingAdvice", (element) =>
     Result.gen(function* () {
-      if (RETURNED_CODES[element.attributes.get("record-type") ?? ""]) {
+      if (RETURNED_CODES.has(element.attributes.get("record-type") ?? "")) {
         return yield* Result.fail(bacsError("wrong-report", "This is an AUDDIS return, not an ADDACS advice"));
       }
       return {
@@ -100,10 +100,14 @@ export function parseAddacsReport(xml: string): Result.Result<ReadonlyArray<Adda
 export function parseAuddisReport(xml: string): Result.Result<ReadonlyArray<AuddisAdvice>, BacsError> {
   return parseItems(xml, "MessagingAdvice", (element) =>
     Result.gen(function* () {
+      const returnedCode = RETURNED_CODES.get(yield* attribute(element, "record-type"));
+      if (!returnedCode) {
+        return yield* Result.fail(bacsError("wrong-report", "The record type is not a returned 0N, 0C or 0S"));
+      }
       return {
         ...(yield* readMessagingAdvice(element, AUDDIS_ATTRIBUTES)),
         reasonCode: yield* reasonIn(AUDDIS_REASONS, yield* attribute(element, "reason-code")),
-        returnedCode: RETURNED_CODES[element.attributes.get("record-type") ?? ""] ?? null,
+        returnedCode,
       };
     }),
   );
@@ -118,11 +122,11 @@ export function parseAruddReport(xml: string): Result.Result<AruddReport, BacsEr
     for (const account of descendants(root, "OriginatingAccountRecord")) {
       const items = returns.slice(read, read + descendants(account, "ReturnedDebitItem").length);
       read += items.length;
-      const totals = childOf(account, "Totals");
-      if (!totals) continue;
+      const totals = yield* only(account, "Totals");
+      yield* sterling(totals);
       const stated = yield* parsePounds(yield* attribute(totals, "valueOf"));
       const count = yield* attribute(totals, "numberOf");
-      if (count !== String(items.length) || stated !== sumPence(items.map((item) => item.amountPence))) {
+      if (count !== String(items.length) || stated !== (yield* sumPence(items.map((item) => item.amountPence)))) {
         return yield* Result.fail(bacsError("total-mismatch", "An account's totals differ from its returned items"));
       }
     }
@@ -135,7 +139,7 @@ export function parseAruddReport(xml: string): Result.Result<AruddReport, BacsEr
       ),
       processingDay: yield* parseIsoDate(yield* attribute(yield* only(root, "Header"), "currentProcessingDate")),
       returns,
-      totalPence: sumPence(returns.map((item) => item.amountPence)),
+      totalPence: yield* sumPence(returns.map((item) => item.amountPence)),
     };
   });
 }
@@ -145,7 +149,7 @@ export function parseDdicaReport(xml: string): Result.Result<DdicaReport, BacsEr
   return Result.gen(function* () {
     const root = yield* parseXml(xml);
     const claims = yield* readItems(root, "DDICAdvice", readClaim);
-    const totalPence = sumPence(claims.map((claim) => claim.amountPence));
+    const totalPence = yield* sumPence(claims.map((claim) => claim.amountPence));
     const advices = yield* only(root, "NewAdvices");
     const count = yield* childText(advices, "TotalNumberOfNewAdvices");
     if (count !== String(claims.length) || (yield* poundsIn(advices, "TotalValueOfDebits")) !== totalPence) {
@@ -155,7 +159,11 @@ export function parseDdicaReport(xml: string): Result.Result<DdicaReport, BacsEr
   });
 }
 
-const RETURNED_CODES: Readonly<Record<string, BacsInstructionCode>> = { N: "0N", D: "0C", S: "0S" };
+const RETURNED_CODES: ReadonlyMap<string, BacsInstructionCode> = new Map([
+  ["N", "0N"],
+  ["D", "0C"],
+  ["S", "0S"],
+]);
 
 const ADDACS_ATTRIBUTES: ReadonlyArray<string> = [
   "user-number",
@@ -195,9 +203,7 @@ function readUnpaid(item: XmlElement): Result.Result<UnpaidDirectDebit, BacsErro
     if (!isCollectionCode(transactionCode)) {
       return yield* Result.fail(bacsError("unknown-transaction-code", "A returned item must be a Direct Debit"));
     }
-    if ((yield* attribute(item, "currency")) !== "GBP") {
-      return yield* Result.fail(bacsError("unsupported-currency", "Only sterling returns are read"));
-    }
+    yield* sterling(item);
     const bankReturnCode = yield* attribute(item, "returnCode");
     const account = yield* only(item, "PayerAccount");
     return {
@@ -214,6 +220,14 @@ function readUnpaid(item: XmlElement): Result.Result<UnpaidDirectDebit, BacsErro
       },
     };
   });
+}
+
+function sterling(element: XmlElement): Result.Result<void, BacsError> {
+  return Result.flatMap(attribute(element, "currency"), (currency) =>
+    currency === "GBP"
+      ? Result.succeed(undefined)
+      : Result.fail(bacsError("unsupported-currency", "Only sterling returns are read")),
+  );
 }
 
 /**
@@ -252,11 +266,14 @@ function readClaim(advice: XmlElement): Result.Result<IndemnityClaim, BacsError>
         };
       }),
     );
-    const amountPence = sumPence(collections.map((collection) => collection.amountPence));
+    const amountPence = yield* sumPence(collections.map((collection) => collection.amountPence));
     // A claim spread over several advices states the whole claim's total on each.
     const claimed = yield* poundsIn(advice, "TotalAmount");
-    const isWholeClaim = (yield* childText(advice, "NoOfAdvForClaim")) === "1";
-    if (isWholeClaim ? claimed !== amountPence : claimed < amountPence) {
+    const advicesForClaim = yield* childText(advice, "NoOfAdvForClaim");
+    if (!/^[1-9]\d*$/.test(advicesForClaim)) {
+      return yield* Result.fail(bacsError("field-format", "NoOfAdvForClaim must be a whole number from 1"));
+    }
+    if (advicesForClaim === "1" ? claimed !== amountPence : claimed < amountPence) {
       return yield* Result.fail(bacsError("total-mismatch", "The claim total differs from its collections"));
     }
     return {
@@ -336,7 +353,10 @@ function attribute(element: XmlElement, name: string): Result.Result<string, Bac
 }
 
 function childText(element: XmlElement, name: string): Result.Result<string, BacsError> {
-  return required(childOf(element, name)?.text, name);
+  const [child, extra] = element.children.filter((candidate) => candidate.name === name);
+  return extra
+    ? Result.fail(bacsError("file-structure", `${name} appears more than once`))
+    : required(child?.text, name);
 }
 
 function poundsIn(element: XmlElement, name: string): Result.Result<Pence, BacsError> {

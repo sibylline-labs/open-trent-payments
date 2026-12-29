@@ -56,7 +56,7 @@ export function checkAdvanceNotice(
 
     const requiredWorkingDays = yield* checkedNoticePeriod(notice.agreedWorkingDays ?? DEFAULT_NOTICE_WORKING_DAYS);
     const givenWorkingDays = yield* workingDaysBetween(notice.receivedOn, notice.dueDate);
-    if (givenWorkingDays < requiredWorkingDays) {
+    if (givenWorkingDays < requiredWorkingDays || notice.receivedOn > notice.dueDate) {
       breaches.push({ rule: "notice-too-short", givenWorkingDays, requiredWorkingDays });
     }
     if (proposed.amountPence !== notice.amountPence) {

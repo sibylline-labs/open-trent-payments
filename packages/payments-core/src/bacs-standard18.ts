@@ -132,6 +132,9 @@ export function readRecord(line: string): Result.Result<RecordFields, BacsError>
     if (!/^[A-Z0-9 .&/-]{54}$/.test(line.slice(46))) {
       return yield* Result.fail(bacsError("field-format", "A name or reference has a non-Bacs character"));
     }
+    if (line[64] === " ") {
+      return yield* Result.fail(bacsError("reference-format", "The reference must begin at the left of its field"));
+    }
     const amountPence = pence(Number(amount));
     const transactionCode = line.slice(15, 17);
     yield* checkAmount(transactionCode, amountPence);

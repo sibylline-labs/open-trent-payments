@@ -85,7 +85,7 @@ export function workingDaysBetween(from: IsoDate, to: IsoDate): Result.Result<nu
     for (let day = toEpochDay(forwards ? from : to) + 1; day <= last; day++) {
       if (yield* isBacsWorkingDay(fromEpochDay(day))) count += 1;
     }
-    return forwards ? count : -count;
+    return forwards ? count : 0 - count;
   });
 }
 

@@ -25,6 +25,9 @@ import {
   SEVERN_TRENT_INSTRUCTIONS,
 } from "../src/seed.ts";
 
+const HUGE_COLLECTION =
+  "<DDCollection><DateOfDirectDebit>2027-02-01</DateOfDirectDebit><Amount>99999999999.99</Amount></DDCollection>";
+
 type Parser = (xml: string) => Result.Result<unknown, BacsError>;
 
 describe("Bacs return reports", () => {
@@ -77,6 +80,10 @@ describe("Bacs return reports", () => {
     ["a reason code only AUDDIS defines", parseAddacsReport, SEED_ADDACS_REPORT, 'reason-code="3"', 'reason-code="L"', "unknown-reason-code"],
     ["an AUDDIS return read as ADDACS", parseAddacsReport, SEED_AUDDIS_REPORT, "", "", "wrong-report"],
     ["an ARUDD report read as DDICA", parseDdicaReport, SEED_ARUDD_REPORT, "", "", "report-empty"],
+    ["an AUDDIS return with an unknown record type", parseAuddisReport, SEED_AUDDIS_REPORT, 'record-type="N"', 'record-type="constructor"', "wrong-report"],
+    ["an entity named after an object method", parseAddacsReport, SEED_ADDACS_REPORT, "MR T BREWSTER", "&toString;", "xml-malformed"],
+    ["an ARUDD account without totals", parseAruddReport, SEED_ARUDD_REPORT, '<Totals numberOf="2" valueOf="66.11" currency="GBP"/>', "", "missing-field"],
+    ["amounts past the safe integer range", parseDdicaReport, SEED_DDICA_REPORT, "<DDCollections>", `<DDCollections>${HUGE_COLLECTION.repeat(901)}`, "amount-out-of-range"],
     ["a document type", parseAuddisReport, SEED_AUDDIS_REPORT, "<BACSDocument>", '<!DOCTYPE x [<!ENTITY e "1">]><BACSDocument>', "xml-malformed"],
     ["a cut-off document", parseAuddisReport, SEED_AUDDIS_REPORT, "</BACSDocument>", "", "xml-malformed"],
   ])("refuses %s", (_, parse, xml, from, to, code) => {

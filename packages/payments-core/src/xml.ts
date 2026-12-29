@@ -20,7 +20,13 @@ const MAX_CHARACTERS = 32 * 1024 * 1024;
 const MAX_DEPTH = 32;
 const NAME = "[A-Za-z_][\\w.:-]*";
 const ATTRIBUTE = `\\s+(${NAME})\\s*=\\s*(?:"([^"<]*)"|'([^'<]*)')`;
-const PREDEFINED: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const PREDEFINED: ReadonlyMap<string, string> = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+]);
 
 const malformed = (message: string) => Result.fail(bacsError("xml-malformed", message));
 
@@ -110,7 +116,7 @@ function decodeEntities(text: string): Result.Result<string, BacsError> {
     const codePoint = decimal ? Number(decimal) : hex ? Number.parseInt(hex, 16) : undefined;
     const character =
       codePoint === undefined
-        ? PREDEFINED[name as string]
+        ? PREDEFINED.get(name as string)
         : codePoint > 0 && codePoint <= 0x10ffff
           ? String.fromCodePoint(codePoint)
           : undefined;
