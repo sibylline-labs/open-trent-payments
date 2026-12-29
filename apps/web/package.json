@@ -3,7 +3,32 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build"
+  },
   "dependencies": {
-    "@open-trent-payments/payments-core": "workspace:*"
+    "@fontsource-variable/dm-sans": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource-variable/playfair-display": "5.3.1",
+    "@open-trent-payments/payment-twins": "workspace:*",
+    "@open-trent-payments/payments-core": "workspace:*",
+    "@sibylline-labs/pragma": "2.0.0-alpha5",
+    "@tanstack/react-query": "5.108.9",
+    "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-start": "1.170.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.2",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "axe-core": "4.14.1",
+    "happy-dom": "21.0.4",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.5"
   }
 }
