@@ -44,6 +44,8 @@ export function startCollections(behaviour: Partial<TwinBehaviour> = {}, wrap: (
   const ctx = { exports: { PaymentLedger: namespace }, waitUntil() {} };
   const [severnTrent, hafrenDyfrdwy] = brands as [(typeof brands)[0], (typeof brands)[0]];
 
+  const queryOf = (brand: (typeof brands)[0]) => (sql: string) => brand.harness.sqliteDb.prepare(sql).all() as ReadonlyArray<Record<string, unknown>>;
+
   return {
     api: new CollectionsEntrypoint(ctx as never, {} as never),
     severnTrent: severnTrent.bank,
@@ -75,6 +77,11 @@ export function startCollections(behaviour: Partial<TwinBehaviour> = {}, wrap: (
         harness.setClock(now);
         await harness.triggerAlarm();
       }
+    },
+    /** Each brand's bank, and its ledger's own tables. */
+    brands: {
+      "990001": { bank: severnTrent.bank, query: queryOf(severnTrent) },
+      "990002": { bank: hafrenDyfrdwy.bank, query: queryOf(hafrenDyfrdwy) },
     },
     /** Severn Trent's debts, payments and queued bank calls, row by row. */
     rows: () =>

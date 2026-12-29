@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera";
 import type { Pence, RecoveryRoute, VrpConsentState, VrpTerms } from "@open-trent-payments/payments-core";
-import { InstructionReference, IsoDate, PenceAmount, type ReturnSource, ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
+import { InstructionReference, IsoDate, PenceAmount, ReturnSource, ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
 
 const DebtId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 /** Chosen by the caller, so that repeating a request cannot make a second consent. */
@@ -39,6 +39,89 @@ export type VrpConsentRef = typeof VrpConsentRef.Type;
 export const VrpCollection = Schema.Struct({ mandate: VerifiedMandate, debtId: DebtId, consentId: ConsentId });
 export type VrpCollection = typeof VrpCollection.Type;
 
+/** An id the sender chose. The same id always means the same thing, so a repeat changes nothing. */
+const SenderId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,64}$/));
+const PositivePence = Schema.declare((value: unknown): value is Pence => Number.isSafeInteger(value) && (value as number) > 0, {
+  expected: "whole pence above zero",
+});
+
+/** A collection file Bacs has taken, as the total of its collections. Record it on the day payers are debited. */
+export const CollectionFile = Schema.Struct({ sun: ServiceUserNumber, source: ReturnSource, fileId: SenderId, totalPence: PositivePence });
+export type CollectionFile = typeof CollectionFile.Type;
+
+/**
+ * One line of the brand's own bank statement. `bacs` is collections paid in and returns taken out,
+ * `indemnity` is Direct Debit Guarantee refunds taken out.
+ */
+export const StatementLine = Schema.Struct({
+  lineId: SenderId,
+  channel: Schema.Literals(["bacs", "indemnity", "faster-payments", "other"]),
+  direction: Schema.Literals(["in", "out"]),
+  amountPence: PositivePence,
+  /** As the bank shows it. */
+  reference: Schema.NullOr(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(35))),
+});
+export type StatementLine = typeof StatementLine.Type;
+
+export const BankStatement = Schema.Struct({
+  sun: ServiceUserNumber,
+  source: ReturnSource,
+  lines: Schema.Array(StatementLine).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+});
+export type BankStatement = typeof BankStatement.Type;
+
+export const ReconciliationQuery = Schema.Struct({ sun: ServiceUserNumber, on: IsoDate });
+export type ReconciliationQuery = typeof ReconciliationQuery.Type;
+
+export const JOURNAL_ACCOUNTS = [
+  /** What the bank statement says we hold. */
+  "bank",
+  /** Direct Debits collected or returned, not yet on the statement. */
+  "bacs-clearing",
+  /** Paid by the payer's bank, not yet on the statement. */
+  "open-banking-clearing",
+  /** Refunds under the Guarantee that Bacs has still to take from us. */
+  "indemnity-due",
+  /** What customers owe: returns add to it, collections and payments take from it. */
+  "receivable",
+  /** Refunds under the Guarantee, for a person to dispute or accept. */
+  "indemnity",
+  /** Cash nothing here explains. */
+  "suspense",
+] as const;
+export type JournalAccount = (typeof JOURNAL_ACCOUNTS)[number];
+
+/** Whole pence. A balance is above zero when debits exceed credits, below when credits exceed debits. */
+export interface AccountDay {
+  readonly account: JournalAccount;
+  readonly openingPence: number;
+  readonly debitsPence: number;
+  readonly creditsPence: number;
+  readonly closingPence: number;
+}
+
+export interface SuspenseItem {
+  readonly lineId: string;
+  /** The day it was recorded. */
+  readonly on: string;
+  readonly direction: StatementLine["direction"];
+  readonly amountPence: Pence;
+  readonly reference: string | null;
+}
+
+export interface Reconciliation {
+  readonly source: ReturnSource;
+  readonly sun: ServiceUserNumber;
+  readonly on: string;
+  /** `reconciled`: every collection, return and payment is on the bank statement, and nothing is in suspense. */
+  readonly status: "reconciled" | "open";
+  readonly accounts: ReadonlyArray<AccountDay>;
+  /** `oldest` lists at most 100 items. */
+  readonly suspense: { readonly count: number; readonly oldest: ReadonlyArray<SuspenseItem> };
+  /** Settled payments and unpaid collections with no journal entry, counted now whatever `on` is. Always 0 unless this Worker is at fault. */
+  readonly unposted: number;
+}
+
 export interface DebtView {
   readonly debtId: string;
   /** The day of the Direct Debit that came back unpaid. */
@@ -71,7 +154,8 @@ type Reply<A> = Promise<HeraRpcResult<A>>;
 
 /**
  * RPC surface of `CollectionsEntrypoint`, as a caller's service binding sees it. The caller must have
- * signed the customer in: nothing here checks that `reference` is theirs.
+ * signed the customer in: nothing here checks that `reference` is theirs. The last three are for finance
+ * staff and systems only, and the caller must have checked that too.
  */
 export interface CollectionsBinding {
   /** Asks the banks about anything unfinished, renews a lapsed link and answers what is owed. Call it when the payer returns from their bank. */
@@ -80,4 +164,9 @@ export interface CollectionsBinding {
   withdrawVrpConsent(ref: VrpConsentRef, meta?: HeraRpcInvokeMeta): Reply<VrpConsentView>;
   /** Collects one whole debt under a consent. Repeating it changes nothing. */
   collectByVrp(collection: VrpCollection, meta?: HeraRpcInvokeMeta): Reply<DebtView>;
+  recordCollectionFile(file: CollectionFile, meta?: HeraRpcInvokeMeta): Reply<void>;
+  /** Records every line or none. */
+  recordStatement(statement: BankStatement, meta?: HeraRpcInvokeMeta): Reply<void>;
+  /** The books at the end of a day. A day that is over always gets the same answer, `unposted` aside. */
+  reconciliation(query: ReconciliationQuery, meta?: HeraRpcInvokeMeta): Reply<Reconciliation>;
 }

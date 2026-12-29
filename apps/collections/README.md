@@ -33,12 +33,39 @@ A payment that is no longer allowed is dropped if the ledger has never tried to 
 
 A collection that is presented again and returned again never makes a second debt. Bacs does not say which collection it was, so it counts against every debt of the same reference and amount from the 31 days before. It can only narrow what is allowed, never widen it.
 
+## The books
+
+Every movement of money is one row in an append-only journal: whole pence out of one account and into another, so debits always equal credits. The database refuses a change, a deletion, a fraction of a penny or a second match for the same item. Severn Trent Water (`990001`) and Hafren Dyfrdwy (`990002`) each have a ledger, and so a set of books, of their own.
+
+| What happens | Debit | Credit |
+|---|---|---|
+| Bacs takes a collection file, recorded as its total | `bacs-clearing` | `receivable` |
+| `ARUDD`: a collection comes back unpaid | `receivable` | `bacs-clearing` |
+| `DDICA`: a payer is refunded under the Guarantee | `indemnity` | `indemnity-due` |
+| The payer's bank says a payment settled | `open-banking-clearing` | `receivable` |
+| Cash arrives on our own statement | `bank` | the clearing account that was waiting for it |
+| Cash arrives that nothing explains | `bank` | `suspense` |
+
+Open banking cash is matched to one payment with the same reference and amount, the oldest first. If the cash arrives before the news of its payment, it waits in suspense and is matched when the news comes. Sending unexplained cash back clears it too.
+
+A movement is posted on the day the ledger hears of it, so a finished day never changes. `reconciliation` answers any day's opening and closing balance for each account and what is in suspense. A day is `reconciled` when both clearing accounts are at zero and suspense is empty. At 06:00 UTC each ledger logs how the day before closed, in totals only: `collections.day_reconciled`, or `collections.day_open` for a person to look at.
+
+Cash in suspense is never set against a customer's debt automatically. A customer who pays by bank transfer still shows as owing until a person deals with it.
+
 ## Calling it
 
 `CollectionsBinding` (`src/contract.ts`) is the RPC surface for the gateway. The gateway must sign the customer in and check that the reference is theirs. `collectByVrp` also needs a verified mandate, whose `maxPence` caps everything collected under it.
+
+`recordCollectionFile`, `recordStatement` and `reconciliation` are for finance staff and systems. The gateway must check that before it calls them. Each file and statement line carries an id: repeating it changes nothing, and using it for something else is refused. Nothing here submits a file or reads a bank statement by itself.
 
 Nothing here presents a Direct Debit again through Bacs. Whatever does must take the debt's claim first, or the payer could pay twice.
 
 ## Connecting a bank
 
 `OpenBankingPort` (`src/port.ts`) is everything this Worker asks of a bank. Only an offline bank ships (`src/twin.ts`): a live one needs FCA authorisation or an authorised partner (see [`NOTICE.md`](../../NOTICE.md)). Returns and bank must both be `fixture` or both `live`.
+
+## Proofs
+
+`bun test` runs the real Worker and ledger through 250 simulated days of late, repeated and reordered messages, lost answers and rejected payments (`test/simulation.ts`), and compares every account with a separate count of what happened. `packages/payment-twins` proves the same rules on small models that also run in a browser, 1,000 seeds each, and shows that known mistakes are caught.
+
+`bun run --cwd apps/collections dst:attest` runs the real ledger over 1,000 seeds and writes `dst/attestation.json`, which answers the `value-conservation` obligation Pragma derives for this Worker. The file names the commit it was made at, so it is not checked in: commit first, then make it.

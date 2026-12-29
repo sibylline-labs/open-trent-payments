@@ -30,16 +30,20 @@ import {
   type VrpPayment,
   type VrpTerms,
 } from "@open-trent-payments/payments-core";
-import { BacsReturnEvent, SERVICE_USERS } from "../../bacs-ingest/src/contract.ts";
+import { BacsReturnEvent, type ReturnSource, SERVICE_USERS, type ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
 import {
+  BankStatement,
+  CollectionFile,
   type DebtView,
-
+  type Reconciliation,
+  ReconciliationQuery,
   RecoveryQuery,
   VrpCollection,
   VrpConsentRef,
   VrpConsentRequest,
   type VrpConsentView,
 } from "./contract.ts";
+import { EMPTY_BOOKS, JOURNAL_MIGRATION, postCollectionFile, postIndemnity, postReturn, postSettlement, postStatementLine, readBooks } from "./journal.ts";
 import { openBanking, type OpenBankingPort, type PaymentOrder } from "./port.ts";
 
 const SERVICE = "open-trent-payments-collections";
@@ -99,12 +103,16 @@ const MIGRATIONS: ReadonlyArray<HeraMigration> = [
       CREATE INDEX unfinished_payments ON payments (checked_at) WHERE state IN ('offered', 'submitting');
     `,
   },
+  JOURNAL_MIGRATION,
 ];
 
 const PAYMENTS = HeraStateMachine.define({ table: "payments", pk: "id", column: "state", ...PAYMENT_STATES });
 const VRP_CONSENTS = HeraStateMachine.define({ table: "vrp_consents", pk: "id", column: "state", ...VRP_CONSENT_STATES });
 
 const CHECK_INTERVAL_MS = 60_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Early morning in the UK all year, once the day before is over. */
+const RECONCILE_AT = "0 6 * * *";
 /** Payments asked about in one pass, so that a brand never exceeds a bank's fair use. */
 const CHECKS_PER_PASS = 100;
 /** Enough to outlast any outage: a failed call is tried again every five minutes at most. */
@@ -349,25 +357,36 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
   };
   declare readonly operations: HeraOperations<typeof PaymentLedger.operations>;
 
-  static readonly jobs: HeraJobRegistry<PaymentLedger> = { checkBanks: (_nowMs, self) => self.#checkBanks() };
-  declare readonly jobs: HeraJobScheduler<"checkBanks">;
+  static readonly jobs: HeraJobRegistry<PaymentLedger> = {
+    checkBanks: (_nowMs, self) => self.#checkBanks(),
+    reconcile: (_nowMs, self) => self.#reconcileYesterday(),
+  };
+  declare readonly jobs: HeraJobScheduler<"checkBanks" | "reconcile">;
 
   protected readonly bank: OpenBankingPort = openBanking;
 
+  /** Invented money must never reach a real bank or a real ledger, nor real debts be settled by an invented one. */
+  readonly #accept = Hera.fn("PaymentLedger.accept")(function* (this: PaymentLedger, { sun, source }: { readonly sun: ServiceUserNumber; readonly source: ReturnSource }) {
+    if (SERVICE_USERS[sun].orgId !== this.orgId) return yield* HeraError.forbidden("This belongs to another service user");
+    if (source !== this.bank.source) return yield* HeraError.conflict("This and the bank connection are not from the same source");
+  });
+
   /** Takes one Bacs return. Only an unpaid collection makes a debt, and a repeat of it changes nothing. */
   readonly #takeReturn = Hera.fn("PaymentLedger.takeReturn")(function* (this: PaymentLedger, event: BacsReturnEvent) {
-    if (SERVICE_USERS[event.sun].orgId !== this.orgId) {
-      return yield* HeraError.forbidden("Return event belongs to another service user");
-    }
-    // Invented returns must never reach a real bank, nor real debts be settled by an invented one.
-    if (event.source !== this.bank.source) {
-      return yield* HeraError.conflict("Return event and bank connection are not from the same source");
-    }
-    const { reference } = event;
+    yield* this.#accept(event);
+    const { reference, eventId: id } = event;
     // Reason 2 means the payer has died in every report except DDICA.
     const died = event.reportType !== "DDICA" && event.reasonCode === "2";
-    if (event.reportType !== "ARUDD" && !died) return;
     const today = ukDate(this.now());
+    const { jobs } = this;
+    if (event.reportType === "DDICA") {
+      const { amountPence } = event;
+      return yield* this.db.transactSync(function* (tx) {
+        yield* postIndemnity(tx, today, { id, reference, amountPence });
+        yield* jobs.ensure("reconcile", RECONCILE_AT);
+      });
+    }
+    if (event.reportType !== "ARUDD" && !died) return;
 
     yield* this.db.transactWithOutbox(function* (tx) {
       if (died) {
@@ -378,12 +397,14 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
         // The same money, asked for again and unpaid again, is not a second debt: that would collect it twice.
         const table = event.transactionCode === "18" ? "representations" : "debts";
         yield* tx.exec("INSERT INTO " + table + " (id, reference, amount_pence, collected_on, reason_code) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", [
-          event.eventId,
+          id,
           reference,
           event.amountPence,
           event.collectedOn,
           event.reasonCode,
         ]);
+        yield* postReturn(tx, today, { id, reference, amountPence: event.amountPence });
+        yield* jobs.ensure("reconcile", RECONCILE_AT);
       }
       for (const debt of yield* tx.query<DebtRow>(DEBTS_BY_REFERENCE, [reference])) {
         const linkable = routesOf(debt).includes("pay-by-bank");
@@ -426,7 +447,7 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
 
   readonly #recordAnswer = Hera.fn("PaymentLedger.recordAnswer")(function* (
     this: PaymentLedger,
-    { id, debtId, route }: PaymentRow,
+    { id, debtId, route, reference, amountPence }: PaymentRow,
     bankPaymentId: string | null,
     outcome: ReturnType<typeof paymentOutcome>,
   ) {
@@ -437,6 +458,7 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
     }
     yield* this.db.transactWithOutbox(function* (tx) {
       const moved = yield* PAYMENTS.transition(tx, id, { from: ["submitting"], to: outcome, set: { bank_payment_id: bankPaymentId } });
+      if (moved.matched && outcome === "settled") yield* postSettlement(tx, ukDate(now), { id, reference, amountPence });
       // A payer whose consent did not work has not been asked yet. One whose own payment failed knows.
       if (!moved.matched || outcome !== "rejected" || route !== "vrp") return;
       const [debt] = yield* tx.query<DebtRow>(DEBT_BY_ID, [debtId]);
@@ -639,6 +661,43 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
     return yield* this.#viewDebt(debtId);
   });
 
+  readonly #recordFile = Hera.fn("PaymentLedger.recordFile")(function* (this: PaymentLedger, file: CollectionFile) {
+    yield* this.#accept(file);
+    const today = ukDate(this.now());
+    const { jobs } = this;
+    yield* this.db.transactSync(function* (tx) {
+      yield* postCollectionFile(tx, today, file.fileId, file.totalPence);
+      yield* jobs.ensure("reconcile", RECONCILE_AT);
+    });
+  });
+
+  readonly #recordStatement = Hera.fn("PaymentLedger.recordStatement")(function* (this: PaymentLedger, statement: BankStatement) {
+    yield* this.#accept(statement);
+    const today = ukDate(this.now());
+    const { jobs } = this;
+    yield* this.db.transactSync(function* (tx) {
+      for (const line of statement.lines) yield* postStatementLine(tx, today, line);
+      yield* jobs.ensure("reconcile", RECONCILE_AT);
+    });
+  });
+
+  readonly #reconcile = Hera.fn("PaymentLedger.reconcile")(function* (this: PaymentLedger, { sun, on }: ReconciliationQuery) {
+    if (SERVICE_USERS[sun].orgId !== this.orgId) return yield* HeraError.forbidden("This belongs to another service user");
+    if (on > ukDate(this.now())) return yield* HeraError.badRequest("That day has not happened yet");
+    const books = this.isInitialized() ? yield* this.db.transactSync((tx) => readBooks(tx, on as IsoDate)) : EMPTY_BOOKS;
+    return { source: this.bank.source, sun, on, ...books } satisfies Reconciliation;
+  });
+
+  /** Logs how yesterday closed, in totals only: an alert on `open` is how a person hears of it. */
+  readonly #reconcileYesterday = Hera.fn("PaymentLedger.reconcileYesterday")(function* (this: PaymentLedger) {
+    const on = ukDate(this.now() - DAY_MS);
+    const { status, accounts, suspense, unposted } = yield* this.db.transactSync((tx) => readBooks(tx, on));
+    const closingPence = Object.fromEntries(accounts.map(({ account, closingPence: closing }) => [account, closing]));
+    const report = { on, status, closingPence, suspenseItems: suspense.count, unposted };
+    yield* status === "open" ? this.logger.warn("collections.day_open", report) : this.logger.info("collections.day_reconciled", report);
+    return null;
+  });
+
   takeReturn(event: BacsReturnEvent, meta?: HeraRpcInvokeMeta) {
     return Hera.rpcMethod({ name: "takeReturn", service: SERVICE, input: BacsReturnEvent, handler: (input) => this.#takeReturn(input) })(event, meta);
   }
@@ -662,5 +721,17 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
 
   collectByVrp(collection: VrpCollection, meta?: HeraRpcInvokeMeta) {
     return Hera.rpcMethod({ name: "collectByVrp", service: SERVICE, input: VrpCollection, handler: (input) => this.#collectByVrp(input) })(collection, meta);
+  }
+
+  recordCollectionFile(file: CollectionFile, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({ name: "recordCollectionFile", service: SERVICE, input: CollectionFile, handler: (input) => this.#recordFile(input) })(file, meta);
+  }
+
+  recordStatement(statement: BankStatement, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({ name: "recordStatement", service: SERVICE, input: BankStatement, handler: (input) => this.#recordStatement(input) })(statement, meta);
+  }
+
+  reconciliation(query: ReconciliationQuery, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({ name: "reconciliation", service: SERVICE, input: ReconciliationQuery, handler: (input) => this.#reconcile(input) })(query, meta);
   }
 }
