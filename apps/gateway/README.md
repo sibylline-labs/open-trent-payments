@@ -13,7 +13,7 @@ The public front door. It serves the Direct Debit schedule, takes signed collect
 
 ## Access tokens
 
-Send `grant_type=client_credentials`, `client_id` and `client_secret` as a form or as JSON. A token lasts an hour. By itself it allows nothing: it has to come with a mandate from the same signer, so that neither is any use stolen alone.
+Send `grant_type=client_credentials`, `client_id` and `client_secret` as a form or as JSON. A token lasts an hour. By itself it allows nothing: it has to come with a mandate from the same signer, so that neither is any use stolen alone. Changing a client's secret does not end the tokens it already has. To do that at once, change its `clientId` or take its signer out of `MANDATE_SIGNERS`.
 
 ## Mandates
 
