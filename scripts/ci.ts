@@ -61,4 +61,5 @@ runStep("ast-grep", ["ast-grep", "scan"]);
 runStep("ast-grep-tests", ["ast-grep", "test", "--skip-snapshot-tests"]);
 runStep("pragma-lint", ["bunx", "pragma", "lint", ".", "--strict"]);
 runStep("test", ["bun", "test"]);
+runStep("threat-sim", ["bun", "run", "threat-sim"]);
 console.log("ALL CI GATES PASSED");

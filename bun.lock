@@ -64,6 +64,14 @@
       "name": "@open-trent-payments/payments-core",
       "version": "0.1.0",
     },
+    "packages/threat-sim": {
+      "name": "@open-trent-payments/threat-sim",
+      "version": "0.1.0",
+      "dependencies": {
+        "@open-trent-payments/gateway": "workspace:*",
+        "@open-trent-payments/payments-core": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@cloudflare/build-output-utils": ["@cloudflare/build-output-utils@1.0.5", "", { "dependencies": { "@cloudflare/config": "1.3.1" } }, "sha512-S6U7ySLsQqHHoPkliyd97G1JSzdklSb5WXzjmXkJhhAQWRbdLMBWvWI08Kt6Xk245HZ/MPqXWcYKPpEEFFt69A=="],
@@ -159,6 +167,8 @@
     "@open-trent-payments/payment-twins": ["@open-trent-payments/payment-twins@workspace:packages/payment-twins"],
 
     "@open-trent-payments/payments-core": ["@open-trent-payments/payments-core@workspace:packages/payments-core"],
+
+    "@open-trent-payments/threat-sim": ["@open-trent-payments/threat-sim@workspace:packages/threat-sim"],
 
     "@open-trent-payments/web": ["@open-trent-payments/web@workspace:apps/web"],
 
