@@ -36,6 +36,8 @@ bun install --frozen-lockfile
 bun run ci
 ```
 
+`bun run ci` includes `bun run threat-sim` ([attack scenarios](packages/threat-sim/README.md)) and the ledger simulation over 250 seeds. For the 1,000-seed run against the real ledger, commit first, then `bun run --cwd apps/collections dst:attest`. See [Proofs You Can Run](README.md#proofs-you-can-run).
+
 Cloudflare Workers use the GA **`cf` CLI** (`cloudflare.config.ts`) — **never add `wrangler`, `wrangler.jsonc`, or `wrangler.toml`**.
 
 ---
