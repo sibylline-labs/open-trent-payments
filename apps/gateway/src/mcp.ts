@@ -1,4 +1,4 @@
-/** The MCP server at `/mcp`: Streamable HTTP, no sessions, five tools. */
+/** The MCP server at `/mcp`: Streamable HTTP, no sessions, six tools. */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,7 +9,7 @@ import type { HttpRpcRequest } from "@sibylline-labs/hera";
 import { HeraError } from "@sibylline-labs/hera/core";
 import { ScheduleQuery } from "../../kraken-bridge/src/contract.ts";
 import { BankDetails, validateBankDetails } from "./bank-details.ts";
-import { BooksRequest, collect, CollectionRequest, holdRequest, reconcile } from "./collections.ts";
+import { allocate, AllocationRequest, BooksRequest, collect, CollectionRequest, holdRequest, reconcile } from "./collections.ts";
 import { type GatewayEnv, SERVICE } from "./env.ts";
 import { MandateRefusedError } from "./mandate.ts";
 import { toCurrentVersion } from "./mcp-legacy.ts";
@@ -20,7 +20,7 @@ const SERVER = {
   name: SERVICE,
   version: "0.1.0",
   instructions:
-    "UK utility Direct Debits for Severn Trent Water and Hafren Dyfrdwy. Every amount is whole pence (4875 is £48.75). Collecting money and reading the books need an access token and the HTTP request signed with a Mandate; the other tools need nothing. A source of fixture marks invented data.",
+    "UK utility Direct Debits for Severn Trent Water and Hafren Dyfrdwy. Every amount is whole pence (4875 is £48.75). Collecting money, reading the books and setting cash against a debt need an access token and the HTTP request signed with a Mandate; the other tools need nothing. A source of fixture marks invented data.",
 };
 
 /** The HTTP request a tool call came in, as sent, and the Worker's bindings. */
@@ -39,6 +39,8 @@ const signWith = (verb: string) =>
   `Send Authorization: Bearer with a token from POST /v1/oauth/token. Also sign this HTTP request with signHttpRequest from @sibylline-labs/mandate, using a mandate for ${verb}, and send its X-Mandate-Proof and X-Mandate-Pop headers. See https://docs.sibylline.group/mandate/.`;
 const COLLECT_HELP = signWith("utility:dd_collect that names the customer's reference and a cap in pence");
 const RECONCILE_HELP = signWith("utility:dd_reconcile that names the service user, from a passkey enrolled for finance");
+
+const ALLOCATE_HELP = signWith("utility:dd_allocate that names the service user, from a passkey enrolled for finance");
 
 const toRefusal =
   (help?: string) =>
@@ -96,7 +98,16 @@ const ReconciliationSummary = Tool.make("dd_reconciliation_summary", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-const tools = Toolkit.make(LookupSchedule, ValidateBankDetails, InitiateWithMandate, InspectStandard18, ReconciliationSummary);
+const AllocateSuspense = Tool.make("dd_allocate_suspense", {
+  ...answers,
+  description:
+    "For finance staff: settles one customer's debt with one item of unexplained cash of the same amount, and ends any payment link for it. It cannot be undone here. The HTTP request needs an access token and must be signed with a finance Mandate for allocating. Sending the same item and debt again is safe.",
+  parameters: AllocationRequest,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true);
+
+const tools = Toolkit.make(LookupSchedule, ValidateBankDetails, InitiateWithMandate, InspectStandard18, ReconciliationSummary, AllocateSuspense);
 
 const answer = (run: (call: Call["Service"]) => Effect.Effect<object, HeraError | MandateRefusedError>, help?: string) =>
   Effect.flatMap(Call, run).pipe(
@@ -110,6 +121,7 @@ const handlers = tools.toLayer({
   dd_initiate_with_mandate: (input) => answer(({ env, request }) => collect(env, request, input), COLLECT_HELP),
   dd_inspect_standard18: (input) => answer(() => inspectStandard18(input)),
   dd_reconciliation_summary: (input) => answer(({ env, request }) => reconcile(env, request, input), RECONCILE_HELP),
+  dd_allocate_suspense: (input) => answer(({ env, request }) => allocate(env, request, input), ALLOCATE_HELP),
 });
 
 /** Built once for the isolate and holding nothing of any request, which arrives with its own `Call`. */

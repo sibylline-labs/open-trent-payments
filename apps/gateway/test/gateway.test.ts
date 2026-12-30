@@ -2,7 +2,7 @@ import { makeStack } from "./harness.ts";
 import { describe, expect, test } from "bun:test";
 import { VECTOR_SUBSTITUTIONS, VECTOR_WEIGHT_ROWS } from "../../../packages/payments-core/test/fixtures/modulus-vectors.ts";
 import { CLIENT_SECRET, makeSigner, makeSigningKey, toolRequest } from "../../../packages/threat-sim/src/index.ts";
-import { collectScope } from "../src/scopes.ts";
+import { allocateScope, collectScope, recordScope } from "../src/scopes.ts";
 
 const ORIGIN = "https://gateway.example";
 type Secrets = Parameters<typeof makeStack>[0];
@@ -26,6 +26,7 @@ async function callTool(name: string, args: object, secrets: Secrets = {}) {
 }
 
 const TOOLS = [
+  "dd_allocate_suspense",
   "dd_initiate_with_mandate",
   "dd_inspect_standard18",
   "dd_lookup_schedule",
@@ -119,7 +120,10 @@ test("signs in only a client on a list it can read exactly", async () => {
   expect((await signIn([enrolment], { client_id: "nobody" })).status).toBe(401);
 
   const { enrolment: other } = await makeSigner([collectScope("990001", "STW-0004417202", 5000)]);
+  const [recorder, allocator] = [await makeSigner([recordScope("990001")], "one-person"), await makeSigner([allocateScope("990002")], "one-person")];
+  expect((await signIn([enrolment, recorder.enrolment])).status).toBe(200);
   const unreadable = [
+    [enrolment, recorder.enrolment, allocator.enrolment],
     [enrolment, { ...other, publicKey: (enrolment as { publicKey: object }).publicKey }],
     [enrolment, { ...other, clientId }],
     [{ ...enrolment, scopes: ["mandate:utility:dd_collect?service_user_number=990001"] }],

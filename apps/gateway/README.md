@@ -1,6 +1,6 @@
 # Gateway
 
-The public front door. It serves the Direct Debit schedule, takes signed collection requests, and runs an MCP server for agents. It keeps no data: every answer comes from another Worker or from the request itself.
+The public front door. It serves the Direct Debit schedule, takes signed collection requests, lets finance staff and systems reach the books, and runs an MCP server for agents. It keeps no data: every answer comes from another Worker or from the request itself.
 
 ## Routes
 
@@ -9,6 +9,9 @@ The public front door. It serves the Direct Debit schedule, takes signed collect
 | `GET /v1/kraken/schedules/:accountId` | nothing; invented accounts only |
 | `POST /v1/oauth/token` | a client id and secret |
 | `POST /v1/collections` | an access token and the same signer's Mandate |
+| `POST /v1/books/collection-files` | an access token and a finance system's Mandate to record |
+| `POST /v1/books/statements` | the same |
+| `POST /v1/books/allocations` | an access token and finance staff's Mandate to allocate |
 | `POST /mcp` | depends on the tool |
 
 ## Access tokens
@@ -17,14 +20,24 @@ Send `grant_type=client_credentials`, `client_id` and `client_secret` as a form 
 
 ## Mandates
 
-Collecting money and reading the books both need a [Mandate](https://docs.sibylline.group/mandate/) too, signed with a passkey the gateway knows. There are two kinds:
+Collecting money and anything to do with the books need a [Mandate](https://docs.sibylline.group/mandate/) too, signed with a passkey the gateway knows. There are four kinds:
 
 ```text
 mandate:utility:dd_collect?max_pence=5000&reference=STW-0004417201&service_user_number=990001
 mandate:utility:dd_reconcile?service_user_number=990001
+mandate:utility:dd_record?service_user_number=990001
+mandate:utility:dd_allocate?service_user_number=990001
 ```
 
-A customer signs the first. It covers one Direct Debit reference, and `max_pence` caps everything collected under it, not each payment. Finance staff sign the second, to read one brand's books.
+A customer signs the first. It covers one Direct Debit reference, and `max_pence` caps everything collected under it, not each payment. The other three are for one brand's books, and none of them allows what another does:
+
+| Scope | Who signs it | Allows |
+|---|---|---|
+| `dd_reconcile` | finance staff | reading the books |
+| `dd_record` | the system that has the bank's statements and the collection files | recording them |
+| `dd_allocate` | finance staff | setting cash in suspense against a debt |
+
+`MANDATE_SIGNERS` may not give one `memberId` both `dd_record` and `dd_allocate`, for any brand: whoever could say that cash arrived, and whose debt it pays, could write off any debt alone. A list that does so answers 503.
 
 The mandate names a second key, held by the customer's agent, which signs every request. The customer can pass that key a narrower mandate, but never a wider one.
 
@@ -60,6 +73,20 @@ Three limits to know about:
 - A captured request can be sent again for about a minute and a half. A debt is still paid once: a repeat answers where it stands.
 - A reference that holds a space or `&` cannot be named in a mandate, though Bacs allows both.
 
+## The books
+
+```jsonc
+// POST /v1/books/collection-files
+{ "serviceUserNumber": "990001", "source": "fixture", "fileId": "STW001", "totalPence": 1000000 }
+// POST /v1/books/statements, up to 500 lines, all recorded or none
+{ "serviceUserNumber": "990001", "source": "fixture", "lines": [
+  { "lineId": "2027-01-08-1", "channel": "faster-payments", "direction": "in", "amountPence": 4875, "reference": "MRS JONES" }] }
+// POST /v1/books/allocations
+{ "serviceUserNumber": "990001", "lineId": "2027-01-08-1", "debtId": "…" }
+```
+
+The first two answer `{ "status": "recorded" }`. The third answers the debt, now `settled`. Sending any of them again changes nothing. What an allocation needs, and when it is refused, is in the [collections README](../collections/README.md#the-books).
+
 ## MCP
 
 `/mcp` is a Streamable HTTP server without sessions. It speaks MCP `2026-07-28`, and answers clients of `2025-03-26`, `2025-06-18` and `2025-11-25`. It refuses requests that carry an `Origin`, so a web page cannot call it.
@@ -70,7 +97,8 @@ Three limits to know about:
 | `dd_validate_bank_details` | the published modulus check on a sort code and account | nothing |
 | `dd_inspect_standard18` | checks a Bacs file's layout, contra and totals | nothing |
 | `dd_initiate_with_mandate` | the same as `POST /v1/collections` | an access token, and the HTTP request signed with the customer's Mandate |
-| `dd_reconciliation_summary` | one brand's books at the end of a day | an access token, and the HTTP request signed with a finance Mandate |
+| `dd_reconciliation_summary` | one brand's books at the end of a day, and what is in suspense | an access token, and the HTTP request signed with a `dd_reconcile` Mandate |
+| `dd_allocate_suspense` | the same as `POST /v1/books/allocations` | an access token, and the HTTP request signed with a `dd_allocate` Mandate |
 
 A file's own totals show only a careless change, because whoever alters an amount can alter the totals too. So `dd_inspect_standard18` also answers the file's `sha256`. Keep it when the file is approved and pass it as `approvedSha256` before the file is sent: any change in between answers `altered`.
 
