@@ -8,20 +8,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sib-4vcpu' || 'ubuntu-latest' }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - name: Install ast-grep
+        env:
+          VERSION: "0.50.0"
+          SHA256: "0fd3f489639abb8465a914b74b8779171577582318d8a940d00399f59dba81c5"
         run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL https://github.com/ast-grep/ast-grep/releases/download/0.38.6/app-x86_64-unknown-linux-gnu.zip -o "$RUNNER_TEMP/sg.zip"
-          unzip -q "$RUNNER_TEMP/sg.zip" -d "$HOME/.local/bin"
-          chmod +x "$HOME/.local/bin/ast-grep"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if command -v ast-grep >/dev/null 2>&1; then
+            echo "ast-grep already installed: $(ast-grep --version)"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/$VERSION/app-x86_64-unknown-linux-gnu.zip" -o "$RUNNER_TEMP/sg.zip"
+          echo "$SHA256  $RUNNER_TEMP/sg.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/sg.zip" -d "$RUNNER_TEMP/bin"
+          chmod +x "$RUNNER_TEMP/bin/ast-grep"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
-      - run: bun run ci
+      - run: bun scripts/ci.ts
