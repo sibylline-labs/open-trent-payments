@@ -3,8 +3,22 @@ language: typescript
 severity: error
 message: "Never use floating-point division/multiplication by 100 on money variables; compute Direct Debit collections, VRP caps, and reconciliation balances in integer pence (Minted<Pence>)."
 files:
+  - "apps/*/src/**/*.ts"
   - "packages/payments-core/src/**/*.ts"
-  - "apps/collections/src/**/*.ts"
+  - "packages/payment-twins/src/**/*.ts"
+rule:
+  any:
+    - pattern: $AMT / 100
+    - pattern: $AMT * 0.01
+    - pattern: Math.round($AMT * 100)
+---
+# ast-grep parses .tsx as its own language and refuses a repeated id.
+id: no-float-currency-literal-tsx
+language: tsx
+severity: error
+message: "Never use floating-point division/multiplication by 100 on money variables; compute Direct Debit collections, VRP caps, and reconciliation balances in integer pence (Minted<Pence>)."
+files:
+  - "apps/*/src/**/*.tsx"
 rule:
   any:
     - pattern: $AMT / 100
