@@ -1,6 +1,6 @@
 import { bacsReturns, DAY_MS, type Message, startCollections } from "./support.ts";
 import { describe, expect, test } from "bun:test";
-import type { BankStatement, CollectionFile, Reconciliation, StatementLine } from "../src/contract.ts";
+import type { BankStatement, CollectionFile, Reconciliation, StatementLine, SuspenseAllocation } from "../src/contract.ts";
 
 const SUN = "990001";
 const REFERENCE = "STW-0001234567";
@@ -109,6 +109,73 @@ describe("reconciling a day", () => {
     expect(closing(await books(worker))).toEqual({ indemnity: 8450, "indemnity-due": -8450 });
     await worker.api.recordStatement(statement(line("ddica", 8450, { channel: "indemnity", direction: "out" })));
     expect(closing(await books(worker))).toEqual({ indemnity: 8450, bank: -8450 });
+  });
+});
+
+const allocation = (lineId: string, debt: string, change: Partial<SuspenseAllocation> = {}): SuspenseAllocation => ({
+  sun: SUN,
+  lineId,
+  debtId: debt.repeat(64),
+  mandateId: "finance-1",
+  ...change,
+});
+
+describe("setting suspense against a debt", () => {
+  // admits: integration: a customer who paid by transfer must stop owing, and their open link must stop working, in one step.
+  test("settles the debt, clears suspense and ends the link, once", async () => {
+    let approved = false;
+    const worker = startCollections({ paymentConsent: () => (approved ? "AUTH" : "AWAU") });
+    await worker.consume([event("a")]);
+    await worker.pass();
+    await worker.api.recordStatement(statement(line("transfer", AMOUNT, { reference: "MRS JONES" })));
+
+    const settled = { ok: true, value: { status: "settled", routes: [], link: null } };
+    expect(await worker.api.allocateSuspense(allocation("transfer", "a"))).toMatchObject(settled);
+    expect(await worker.api.allocateSuspense(allocation("transfer", "a"))).toMatchObject(settled);
+    expect(worker.brands[SUN].query("SELECT kind, debit, credit, amount_pence, reference, clears FROM journal WHERE clears IS NOT NULL")).toEqual([
+      { kind: "allocation", debit: "suspense", credit: "receivable", amount_pence: AMOUNT, reference: REFERENCE, clears: "statement:transfer" },
+    ]);
+    expect(await books(worker)).toMatchObject({ suspense: { count: 0 }, unposted: 0 });
+    expect(closing(await books(worker))).toEqual({ bank: AMOUNT, "bacs-clearing": 0 - AMOUNT });
+
+    // The payer approves the old link after all.
+    approved = true;
+    await settle(worker);
+    expect(worker.severnTrent.payments.size).toBe(0);
+  });
+
+  // admits: integration: each of these would settle a debt with money that is not there, or that another debt has had.
+  test("refuses a debt that is being paid or is paid, and cash that is spoken for", async () => {
+    let settles = false;
+    const worker = startCollections({
+      paymentConsent: (id) => (id.includes("a".repeat(32)) ? "AUTH" : "AWAU"),
+      settle: () => (settles ? "ACSC" : "PDNG"),
+    });
+    const refused = async (attempt: SuspenseAllocation, status: number) =>
+      expect(await worker.api.allocateSuspense(attempt)).toMatchObject({ ok: false, status });
+    await refused(allocation("none", "a"), 404);
+    await worker.consume([event("a"), event("b"), event("c", { amountPence: 100 })]);
+    await settle(worker);
+    await worker.api.recordStatement(
+      statement(line("own", AMOUNT), line("stray", AMOUNT, { reference: null }), line("sent", AMOUNT, { reference: "ELSEWHERE", direction: "out" })),
+    );
+    await refused(allocation("stray", "a"), 409);
+    // The payment in progress has the same reference and amount, so this may be its cash.
+    await refused(allocation("own", "b"), 409);
+    await refused(allocation("stray", "c"), 409);
+    await refused(allocation("sent", "b"), 404);
+    await refused(allocation("none", "b"), 404);
+    await refused(allocation("stray", "d"), 404);
+
+    settles = true;
+    await worker.pass(60_000);
+    await refused(allocation("own", "a"), 409);
+    await refused(allocation("own", "b"), 409);
+    await refused(allocation("stray", "a"), 409);
+    expect(await worker.api.allocateSuspense(allocation("stray", "b"))).toMatchObject({ ok: true });
+    await refused(allocation("stray", "a"), 409);
+    expect(await worker.severnTrentLedger.allocateSuspense(allocation("stray", "b", { sun: "990002" }))).toMatchObject({ ok: false, status: 403 });
+    expect(closing(await books(worker))).toMatchObject({ receivable: 100, suspense: AMOUNT });
   });
 });
 

@@ -30,7 +30,7 @@ export const JOURNAL_MIGRATION: HeraMigration = {
   `,
 };
 
-type EntryKind = "file" | "return" | "indemnity" | "payment" | `statement-${StatementLine["channel"]}`;
+type EntryKind = "file" | "return" | "indemnity" | "payment" | "allocation" | `statement-${StatementLine["channel"]}`;
 
 interface Entry {
   readonly id: string;
@@ -88,6 +88,29 @@ export const postSettlement = (tx: HeraSyncTx, on: IsoDate, { id, ...money }: Mo
     const debit = clears === undefined ? "open-banking-clearing" : "suspense";
     yield* post(tx, on, { ...money, id: `payment:${id}`, kind: "payment", debit, credit: "receivable", clears });
   });
+
+interface SuspenseCredit {
+  readonly reference: string | null;
+  readonly amountPence: Pence;
+  /** The entry that has accounted for it since, if any. */
+  readonly clearedBy: string | null;
+  readonly clearedKind: EntryKind | null;
+}
+
+/** Cash that came in with nothing to explain it. */
+export const findSuspenseCredit = (tx: HeraSyncTx, lineId: string) =>
+  tx.gen(function* () {
+    const [credit] = yield* tx.query<SuspenseCredit>(
+      "SELECT o.reference, o.amount_pence AS amountPence, c.id AS clearedBy, c.kind AS clearedKind " +
+        "FROM journal o LEFT JOIN journal c ON c.clears = o.id WHERE o.id = ? AND o.credit = 'suspense'",
+      [`statement:${lineId}`],
+    );
+    return credit;
+  });
+
+/** A payment a person found in suspense, so its cash is already on our statement. */
+export const postAllocation = (tx: HeraSyncTx, on: IsoDate, { id, ...money }: Money, lineId: string) =>
+  post(tx, on, { ...money, id: `payment:${id}`, kind: "allocation", debit: "suspense", credit: "receivable", clears: `statement:${lineId}` });
 
 /** Refuses an id that was already used for something else, and answers whether it was used for the same. */
 const isRepeat = (tx: HeraSyncTx, { id, kind, amountPence, reference }: Omit<Entry, "debit" | "credit">, bankSide: "debit" | "credit" | null) =>

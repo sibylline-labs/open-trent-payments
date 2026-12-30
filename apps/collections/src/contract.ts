@@ -70,6 +70,16 @@ export const BankStatement = Schema.Struct({
 });
 export type BankStatement = typeof BankStatement.Type;
 
+/** One item in suspense to set against one debt. Both are used whole, so their amounts must be equal. */
+export const SuspenseAllocation = Schema.Struct({
+  sun: ServiceUserNumber,
+  lineId: SenderId,
+  debtId: DebtId,
+  /** The finance mandate that allowed it, kept with the payment. */
+  mandateId: VerifiedMandate.fields.mandateId,
+});
+export type SuspenseAllocation = typeof SuspenseAllocation.Type;
+
 export const ReconciliationQuery = Schema.Struct({ sun: ServiceUserNumber, on: IsoDate });
 export type ReconciliationQuery = typeof ReconciliationQuery.Type;
 
@@ -154,7 +164,7 @@ type Reply<A> = Promise<HeraRpcResult<A>>;
 
 /**
  * RPC surface of `CollectionsEntrypoint`, as a caller's service binding sees it. The caller must have
- * signed the customer in: nothing here checks that `reference` is theirs. The last three are for finance
+ * signed the customer in: nothing here checks that `reference` is theirs. The last four are for finance
  * staff and systems only, and the caller must have checked that too.
  */
 export interface CollectionsBinding {
@@ -167,6 +177,8 @@ export interface CollectionsBinding {
   recordCollectionFile(file: CollectionFile, meta?: HeraRpcInvokeMeta): Reply<void>;
   /** Records every line or none. */
   recordStatement(statement: BankStatement, meta?: HeraRpcInvokeMeta): Reply<void>;
+  /** Settles one debt with cash in suspense. Repeating it changes nothing. */
+  allocateSuspense(allocation: SuspenseAllocation, meta?: HeraRpcInvokeMeta): Reply<DebtView>;
   /** The books at the end of a day. A day that is over always gets the same answer, `unposted` aside. */
   reconciliation(query: ReconciliationQuery, meta?: HeraRpcInvokeMeta): Reply<Reconciliation>;
 }
