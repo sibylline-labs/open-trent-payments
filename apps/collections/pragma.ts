@@ -20,7 +20,7 @@ export default defineService("open-trent-payments-collections", {
       accepts: ["srn:obj:payments/collection#scheduled", "srn:obj:payments/mandate#verified"],
       allowedCallers: ["open-trent-payments-gateway"],
       money: true,
-      mandateScope: { family: "utility:dd:collect", predicates: ["max_pence", "service_user_number"] },
+      mandateScope: { family: "utility:dd_collect", predicates: ["max_pence", "reference", "service_user_number"] },
     }),
     returns: defineDoor({
       door: "srn:door:open-trent-payments-collections/returns",

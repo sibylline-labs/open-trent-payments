@@ -63,7 +63,7 @@ export const boundaryErosion: Scenario = {
     // Pragma sees a dropped predicate only beside the version before it, so the ones there must be are named here.
     control(
       "what the money door's mandate must name",
-      '"max_pence", "service_user_number"',
+      '"max_pence", "reference", "service_user_number"',
       /mandateScope: \{.*predicates: \[(.*?)\]/.exec(files[COLLECTIONS] ?? "")?.[1] ?? "nothing",
     );
     for (const { name, path, from, to, slugs } of EROSIONS) {
