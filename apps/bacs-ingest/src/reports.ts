@@ -1,15 +1,14 @@
 /** Turns what the `payments-core` report parsers read into advices. */
 import {
-  BacsError,
+  type BacsError,
   type BacsErrorCode,
+  checkReportKind,
   parseAddacsReport,
   parseAruddReport,
   parseAuddisReport,
   parseDdicaReport,
 } from "@open-trent-payments/payments-core";
 import { Result } from "effect";
-// An event id includes the ARUDD advice number, which `parseAruddReport` does not return.
-import { descendants, parseXml, type XmlElement } from "../../../packages/payments-core/src/xml.ts";
 import type { ReportType } from "./contract.ts";
 
 export interface RawBacsReport {
@@ -32,9 +31,8 @@ export type ReadReport =
 type Read = Result.Result<ReadonlyArray<Advice>, BacsError>;
 
 // Advices are built field by field: the parsers also return payer names and bank details, which stay here.
-function readArudd(xml: string, root: XmlElement): Read {
-  const adviceNumber = descendants(root, "Header")[0]?.attributes.get("adviceNumber");
-  return Result.map(parseAruddReport(xml), ({ serviceUserNumber, processingDay, returns }) =>
+function readArudd(xml: string): Read {
+  return Result.map(parseAruddReport(xml), ({ serviceUserNumber, processingDay, adviceNumber, returns }) =>
     returns.map((item) => {
       const fields = {
         sun: serviceUserNumber,
@@ -92,31 +90,15 @@ function readDdica(xml: string): Read {
   );
 }
 
-const READERS: Readonly<Record<ReportType, (xml: string, root: XmlElement) => Read>> = {
+const READERS: Readonly<Record<ReportType, (xml: string) => Read>> = {
   ADDACS: (xml) => Result.map(parseAddacsReport(xml), (advices) => advices.map(messagingAdvice)),
   ARUDD: readArudd,
   AUDDIS: (xml) => Result.map(parseAuddisReport(xml), (advices) => advices.map(messagingAdvice)),
   DDICA: readDdica,
 };
 
-/** The element that only this kind of report holds. AUDDIS and ADDACS share one. */
-const ADVICE_ELEMENT = {
-  AUDDIS: "MessagingAdvice",
-  ADDACS: "MessagingAdvice",
-  ARUDD: "ReturnedDebitItem",
-  DDICA: "DDICAdvice",
-} as const satisfies Record<ReportType, string>;
-
 /** A report is read whole or refused whole, so a damaged file never loses part of its returns quietly. */
 export function readReport({ reportType, xml }: RawBacsReport): ReadReport {
-  const read = Result.flatMap(parseXml(xml), (root): Read => {
-    // Each parser reads only its own element, so another report's advices would be dropped without a trace.
-    const foreign = Object.values(ADVICE_ELEMENT).some(
-      (name) => name !== ADVICE_ELEMENT[reportType] && descendants(root, name).length > 0,
-    );
-    return foreign
-      ? Result.fail(new BacsError({ code: "wrong-report", message: "The file holds another report's advices" }))
-      : READERS[reportType](xml, root);
-  });
+  const read = Result.flatMap(checkReportKind(xml, reportType), () => READERS[reportType](xml));
   return Result.isSuccess(read) ? { ok: true, advices: read.success } : { ok: false, reason: read.failure.code };
 }

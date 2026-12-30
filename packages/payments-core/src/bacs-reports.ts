@@ -58,6 +58,8 @@ export interface UnpaidDirectDebit {
 export interface AruddReport {
   readonly serviceUserNumber: string;
   readonly processingDay: IsoDate;
+  /** The Header `adviceNumber` exactly as written, if it has one. */
+  readonly adviceNumber: string | undefined;
   readonly returns: ReadonlyArray<UnpaidDirectDebit>;
   readonly totalPence: Pence;
 }
@@ -79,6 +81,28 @@ export interface DdicaReport {
   readonly totalPence: Pence;
   /** The day the claims are debited from the service user. */
   readonly debitedOn: IsoDate;
+}
+
+/** The element that only this kind of report holds. AUDDIS and ADDACS share one. */
+const ADVICE_ELEMENT = {
+  AUDDIS: "MessagingAdvice",
+  ADDACS: "MessagingAdvice",
+  ARUDD: "ReturnedDebitItem",
+  DDICA: "DDICAdvice",
+} as const;
+
+export type BacsReportKind = keyof typeof ADVICE_ELEMENT;
+
+/**
+ * Fails a file that holds another report's advices. Each parser reads only its own element,
+ * so they would be dropped without a trace.
+ */
+export function checkReportKind(xml: string, kind: BacsReportKind): Result.Result<void, BacsError> {
+  return Result.flatMap(parseXml(xml), (root) =>
+    Object.values(ADVICE_ELEMENT).some((name) => name !== ADVICE_ELEMENT[kind] && descendants(root, name).length > 0)
+      ? Result.fail(bacsError("wrong-report", "The file holds another report's advices"))
+      : Result.succeed(undefined),
+  );
 }
 
 /** Amendments and cancellations a payer's bank has made to live instructions. */
@@ -133,11 +157,14 @@ export function parseAruddReport(xml: string): Result.Result<AruddReport, BacsEr
     if (read !== returns.length) {
       return yield* Result.fail(bacsError("file-structure", "A returned item is outside an originating account"));
     }
+    const sun = yield* serviceUserNumber(
+      yield* attribute(yield* only(root, "ServiceLicenseInformation"), "userNumber"),
+    );
+    const header = yield* only(root, "Header");
     return {
-      serviceUserNumber: yield* serviceUserNumber(
-        yield* attribute(yield* only(root, "ServiceLicenseInformation"), "userNumber"),
-      ),
-      processingDay: yield* parseIsoDate(yield* attribute(yield* only(root, "Header"), "currentProcessingDate")),
+      serviceUserNumber: sun,
+      processingDay: yield* parseIsoDate(yield* attribute(header, "currentProcessingDate")),
+      adviceNumber: header.attributes.get("adviceNumber"),
       returns,
       totalPence: yield* sumPence(returns.map((item) => item.amountPence)),
     };
