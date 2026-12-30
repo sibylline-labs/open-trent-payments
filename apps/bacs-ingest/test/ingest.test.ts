@@ -35,6 +35,13 @@ describe("return events", () => {
     expect(await deliver(FIXTURE_REPORTS)).toEqual({ added: 8, repeated: 0, failed: 0 });
     const reformatted = FIXTURE_REPORTS.map((report) => ({ ...report, fileName: "again.xml", xml: report.xml.replaceAll(/>\s+</g, "><") }));
     expect(await deliver(reformatted)).toEqual({ added: 0, repeated: 8, failed: 0 });
+    // admits: boundary-io: an id that moves republishes returns already sent, and no type holds a hash.
+    const arudd = queue.sent.filter(({ payload }) => payload["reportType"] === "ARUDD");
+    expect(arudd.map(({ payload }) => payload["eventId"]).toSorted()).toEqual([
+      "241cb37df159936070580f8b1fe80709e0aecd609257943964047f62fcde9882",
+      "aa029e95bebf45447ae24f174197e1446b08e35f78f03b9672687343962ed95f",
+      "f333c2cac4c7a4935d68e1935941101c79dce43362f6aa5346cfa843d2d8dd79",
+    ]);
 
     const [first] = FIXTURE_REPORTS;
     const later = { ...first!, xml: first!.xml.replace('adviceNumber="101"', 'adviceNumber="109"') };

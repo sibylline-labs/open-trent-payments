@@ -45,6 +45,7 @@ describe("Bacs return reports", () => {
 
     const collected = new Map(SEVERN_TRENT_COLLECTION.items.map((item) => [item.reference, item]));
     const arudd = Result.getOrThrow(parseAruddReport(SEED_ARUDD_REPORT));
+    expect(arudd.adviceNumber).toBe(/adviceNumber="([^"]*)"/.exec(SEED_ARUDD_REPORT)![1]);
     for (const unpaid of arudd.returns) {
       expect(collected.get(unpaid.reference)).toMatchObject({ amountPence: unpaid.amountPence, payer: unpaid.payer });
     }
