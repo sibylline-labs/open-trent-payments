@@ -8,6 +8,7 @@ import {
   type CollectionsBinding,
   ReconciliationQuery,
   RecoveryQuery,
+  SuspenseAllocation,
   VrpCollection,
   VrpConsentRef,
   VrpConsentRequest,
@@ -104,6 +105,15 @@ export class CollectionsEntrypoint extends WorkerEntrypoint<CollectionsEnv> impl
       input: BankStatement,
       handler: (input) => this.#ledger(input.sun).recordStatement(input),
     })(statement, meta);
+  }
+
+  allocateSuspense(allocation: SuspenseAllocation, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({
+      name: "allocateSuspense",
+      service: SERVICE,
+      input: SuspenseAllocation,
+      handler: (input) => this.#ledger(input.sun).allocateSuspense(input),
+    })(allocation, meta);
   }
 
   reconciliation(query: ReconciliationQuery, meta?: HeraRpcInvokeMeta) {

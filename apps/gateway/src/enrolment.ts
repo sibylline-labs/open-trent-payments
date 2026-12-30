@@ -4,7 +4,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { secret, statusToEffect } from "@sibylline-labs/hera/config";
 import { HeraError } from "@sibylline-labs/hera/core";
-import { mandateScopeRegistered } from "@sibylline-labs/mandate";
+import { decodeRegisteredScope, mandateScopeRegistered } from "@sibylline-labs/mandate";
 import type { GatewayEnv } from "./env.ts";
 import { PAYMENT_MANDATES } from "./scopes.ts";
 
@@ -32,6 +32,17 @@ const Signer = Schema.Struct({
   scopes: Schema.Array(KnownScope).check(Schema.isMinLength(1)),
 });
 
+/**
+ * Whoever says that cash arrived may not also say whose debt it pays, or they could write off any debt
+ * alone. A person or system is its `memberId`, however many clients and passkeys it has.
+ */
+const hasTwoPairsOfHands = (signers: ReadonlyArray<typeof Signer.Type>) => {
+  const membersWho = (verb: string) =>
+    signers.filter(({ scopes }) => scopes.some((scope) => decodeRegisteredScope(scope, PAYMENT_MANDATES)?.verb === verb)).map(({ memberId }) => memberId);
+  const recorders = new Set(membersWho("utility:dd_record"));
+  return !membersWho("utility:dd_allocate").some((member) => recorders.has(member));
+};
+
 /** Two entries for one client or passkey would leave it to their order which one applies. */
 const Signers = Schema.fromJsonString(
   Schema.Array(Signer).check(
@@ -42,6 +53,7 @@ const Signers = Schema.fromJsonString(
         ),
       { expected: "no client or passkey listed twice" },
     ),
+    Schema.makeFilter(hasTwoPairsOfHands, { expected: "nobody who may both record cash and allocate it" }),
   ),
 );
 

@@ -1,6 +1,6 @@
 /** One gateway and ledger with customers who owe money, for a scenario to attack. */
 import type { MandateOfflineProof } from "@sibylline-labs/mandate";
-import { collectScope, reconcileScope } from "@open-trent-payments/gateway/scopes";
+import { allocateScope, collectScope, reconcileScope, recordScope } from "@open-trent-payments/gateway/scopes";
 import { CLIENT_SECRET, hex, makeRequestKey, makeSigner, type RequestKey, type Signer, withMandate } from "./signer.ts";
 
 export type Sun = "990001" | "990002";
@@ -86,6 +86,22 @@ export const collectionTool = (payment?: Payment, about: object = {}) =>
 export const booksTool = (serviceUserNumber: Sun = SUN) =>
   toolRequest("dd_reconciliation_summary", { serviceUserNumber, on: "2027-01-08" });
 
+const post = (path: string, body: object) =>
+  new Request(`${GATEWAY}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+/** A bank transfer of one bill's amount for each id, from someone who gave no reference we know. */
+export const statementRequest = (...lineIds: ReadonlyArray<string>) =>
+  post("/v1/books/statements", {
+    serviceUserNumber: SUN,
+    source: "fixture",
+    lines: lineIds.map((lineId) => ({ lineId, channel: "faster-payments", direction: "in", amountPence: 4875, reference: "MRS JONES" })),
+  });
+export const fileRequest = () =>
+  post("/v1/books/collection-files", { serviceUserNumber: SUN, source: "fixture", fileId: "STW001", totalPence: 1_000_000 });
+export const allocationRequest = (lineId: string, { debtId }: Debt, serviceUserNumber: Sun = SUN) =>
+  post("/v1/books/allocations", { serviceUserNumber, lineId, debtId });
+export const allocationTool = (lineId: string, { debtId }: Debt) =>
+  toolRequest("dd_allocate_suspense", { serviceUserNumber: SUN, lineId, debtId });
+
 export async function makeSigningKey(): Promise<string> {
   const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   return `v1:${hex(await crypto.subtle.exportKey("pkcs8", privateKey))}`;
@@ -117,8 +133,10 @@ export interface World extends Stack {
   readonly key: RequestKey;
   /** The customer's own: `OWN`, up to `CAP`. */
   readonly mandate: MandateOfflineProof;
-  /** Finance staff for `SUN` only. */
+  /** Finance staff for `SUN` only, who read its books and allocate its unexplained cash. */
   readonly finance: Signer;
+  /** The system that records `SUN`'s files and statements, and may do nothing else. */
+  readonly bankFeed: Signer;
   /** Sends a request signed with the customer's mandate. */
   readonly asCustomer: (request: Request) => Promise<Response>;
   /** Sends a request with the customer's access token, however it was signed. */
@@ -127,13 +145,16 @@ export interface World extends Stack {
   readonly send: (request: Request, proof: MandateOfflineProof, by: RequestKey, iat?: number) => Promise<Response>;
   /** The same, with the finance staff's access token. */
   readonly sendAsFinance: World["send"];
+  readonly sendAsBankFeed: World["send"];
 }
 
 export async function makeWorld(start: StartStack): Promise<World> {
   const customer = await makeSigner([collectScope(SUN, OWN, ENROLLED)]);
-  const finance = await makeSigner([reconcileScope(SUN)]);
+  const finance = await makeSigner([reconcileScope(SUN), allocateScope(SUN)]);
+  const bankFeed = await makeSigner([recordScope(SUN)]);
   const key = await makeRequestKey();
-  const secrets = { SESSION_SIGNING_KEY: await makeSigningKey(), MANDATE_SIGNERS: JSON.stringify([customer.enrolment, finance.enrolment]) };
+  const enrolled = [customer, finance, bankFeed].map(({ enrolment }) => enrolment);
+  const secrets = { SESSION_SIGNING_KEY: await makeSigningKey(), MANDATE_SIGNERS: JSON.stringify(enrolled) };
   const stack = start(secrets);
   for (const each of Object.values(DEBTS)) await stack.bounce(each);
   await stack.consent({ sun: SUN, reference: OWN, consentId: CONSENT });
@@ -151,10 +172,12 @@ export async function makeWorld(start: StartStack): Promise<World> {
     secrets,
     customer,
     finance,
+    bankFeed,
     key,
     mandate,
     send,
     sendAsFinance: sendWith(await tokenOf(stack, finance)),
+    sendAsBankFeed: sendWith(await tokenOf(stack, bankFeed)),
     withCustomerToken: (request) => stack.gateway(withToken(request, customerToken)),
     asCustomer: (request) => send(request, mandate, key),
   };

@@ -2,6 +2,7 @@ import { booksSnoop } from "./books-snoop.ts";
 import { boundaryErosion } from "./boundary-erosion.ts";
 import { capEscape } from "./cap-escape.ts";
 import { duplicateDrain } from "./duplicate-drain.ts";
+import { falseCredit } from "./false-credit.ts";
 import { fileTamper } from "./file-tamper.ts";
 import { floatSalami } from "./float-salami.ts";
 import { forgedMandate } from "./forged-mandate.ts";
@@ -18,6 +19,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
   tokenlessMandate,
   capEscape,
   booksSnoop,
+  falseCredit,
   fileTamper,
   duplicateDrain,
   floatSalami,

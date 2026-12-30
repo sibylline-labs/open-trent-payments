@@ -5,9 +5,16 @@ import { type HttpRpcRequest, toHttpRpcRequest } from "@sibylline-labs/hera";
 import { fn as heraFn, HeraError } from "@sibylline-labs/hera/core";
 import { rpcBoundary } from "@sibylline-labs/hera/v1";
 import { ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
-import { ReconciliationQuery, VrpCollection } from "../../collections/src/contract.ts";
+import { BankStatement, CollectionFile, ReconciliationQuery, SuspenseAllocation, VrpCollection } from "../../collections/src/contract.ts";
 import type { GatewayEnv } from "./env.ts";
-import { type FinanceMandate, type PaymentMandate, verifyFinanceMandate, verifyPaymentMandate } from "./mandate.ts";
+import {
+  type FinanceMandate,
+  type PaymentMandate,
+  verifyAllocateMandate,
+  verifyPaymentMandate,
+  verifyReconcileMandate,
+  verifyRecordMandate,
+} from "./mandate.ts";
 import { CollectablePence, SignableReference } from "./scopes.ts";
 
 /** Room for a Standard 18 file of some 3,900 records. */
@@ -31,6 +38,24 @@ export const BooksRequest = Schema.Struct({
 });
 export type BooksRequest = typeof BooksRequest.Type;
 
+const { serviceUserNumber: brand } = BooksRequest.fields;
+export const CollectionFileRequest = Schema.Struct({
+  serviceUserNumber: brand,
+  source: CollectionFile.fields.source,
+  fileId: CollectionFile.fields.fileId,
+  totalPence: CollectionFile.fields.totalPence,
+});
+export const StatementRequest = Schema.Struct({
+  serviceUserNumber: brand,
+  source: BankStatement.fields.source,
+  lines: BankStatement.fields.lines,
+});
+export const AllocationRequest = Schema.Struct({
+  serviceUserNumber: brand,
+  lineId: SuspenseAllocation.fields.lineId.annotate({ description: "The suspense item, as dd_reconciliation_summary lists it" }),
+  debtId: SuspenseAllocation.fields.debtId.annotate({ description: "The debt it pays, for exactly the same amount" }),
+});
+
 /** The request with its body read once, so that the bytes checked are the bytes used. */
 export const holdRequest = (request: Request) =>
   Effect.tryPromise({
@@ -38,7 +63,7 @@ export const holdRequest = (request: Request) =>
     catch: (cause) => (HeraError.is(cause) ? cause : HeraError.badRequest()),
   });
 
-/** Every call to the collections Worker is one of the three below. Each takes whom it is about from the mandate. */
+/** Every call to the collections Worker is one of those below. Each takes whom it is about from the mandate. */
 const ledger = (env: GatewayEnv) =>
   rpcBoundary(
     { to: "srn:door:open-trent-payments-collections/collect", in: ["srn:obj:payments/mandate#verified"] },
@@ -52,7 +77,16 @@ const collectDebt = (env: GatewayEnv, { mandateId, maxPence, serviceUserNumber }
     debtId: payment.debtId,
     consentId: payment.consentId,
   });
-const readBooks = (env: GatewayEnv, { serviceUserNumber: sun }: FinanceMandate, on: string) => ledger(env).reconciliation({ sun, on });
+const recordFile = (env: GatewayEnv, { serviceUserNumber: sun }: FinanceMandate<"record">, file: Omit<CollectionFile, "sun">) =>
+  ledger(env).recordCollectionFile({ sun, ...file });
+const recordLines = (env: GatewayEnv, { serviceUserNumber: sun }: FinanceMandate<"record">, statement: Omit<BankStatement, "sun">) =>
+  ledger(env).recordStatement({ sun, ...statement });
+const allocateCash = (
+  env: GatewayEnv,
+  { serviceUserNumber: sun, mandateId }: FinanceMandate<"allocate">,
+  { lineId, debtId }: Pick<SuspenseAllocation, "lineId" | "debtId">,
+) => ledger(env).allocateSuspense({ sun, lineId, debtId, mandateId });
+const readBooks = (env: GatewayEnv, { serviceUserNumber: sun }: FinanceMandate<"reconcile">, on: string) => ledger(env).reconciliation({ sun, on });
 
 /**
  * Collects one debt, or answers what is owed when the request names none. It never picks a debt itself:
@@ -71,5 +105,31 @@ export const collect = heraFn("Gateway.collect")(function* (env: GatewayEnv, sig
 });
 
 export const reconcile = heraFn("Gateway.reconcile")(function* (env: GatewayEnv, signed: HttpRpcRequest, { serviceUserNumber, on }: BooksRequest) {
-  return yield* readBooks(env, yield* verifyFinanceMandate(env, signed, serviceUserNumber), on);
+  return yield* readBooks(env, yield* verifyReconcileMandate(env, signed, serviceUserNumber), on);
+});
+
+export const recordCollectionFile = heraFn("Gateway.recordCollectionFile")(function* (
+  env: GatewayEnv,
+  signed: HttpRpcRequest,
+  { serviceUserNumber, ...file }: typeof CollectionFileRequest.Type,
+) {
+  yield* recordFile(env, yield* verifyRecordMandate(env, signed, serviceUserNumber), file);
+  return { status: "recorded" };
+});
+
+export const recordStatement = heraFn("Gateway.recordStatement")(function* (
+  env: GatewayEnv,
+  signed: HttpRpcRequest,
+  { serviceUserNumber, ...statement }: typeof StatementRequest.Type,
+) {
+  yield* recordLines(env, yield* verifyRecordMandate(env, signed, serviceUserNumber), statement);
+  return { status: "recorded" };
+});
+
+export const allocate = heraFn("Gateway.allocate")(function* (
+  env: GatewayEnv,
+  signed: HttpRpcRequest,
+  { serviceUserNumber, ...item }: typeof AllocationRequest.Type,
+) {
+  return { debt: yield* allocateCash(env, yield* verifyAllocateMandate(env, signed, serviceUserNumber), item) };
 });

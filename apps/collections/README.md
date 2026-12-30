@@ -45,18 +45,24 @@ Every movement of money is one row in an append-only journal: whole pence out of
 | The payer's bank says a payment settled | `open-banking-clearing` | `receivable` |
 | Cash arrives on our own statement | `bank` | the clearing account that was waiting for it |
 | Cash arrives that nothing explains | `bank` | `suspense` |
+| Finance staff set that cash against a debt | `suspense` | `receivable` |
 
 Open banking cash is matched to one payment with the same reference and amount, the oldest first. If the cash arrives before the news of its payment, it waits in suspense and is matched when the news comes. Sending unexplained cash back clears it too.
 
 A movement is posted on the day the ledger hears of it, so a finished day never changes. `reconciliation` answers any day's opening and closing balance for each account and what is in suspense. A day is `reconciled` when both clearing accounts are at zero and suspense is empty. At 06:00 UTC each ledger logs how the day before closed, in totals only: `collections.day_reconciled`, or `collections.day_open` for a person to look at.
 
-Cash in suspense is never set against a customer's debt automatically. A customer who pays by bank transfer still shows as owing until a person deals with it.
+Cash in suspense is never set against a customer's debt automatically. A customer who pays by bank transfer shows as owing until finance staff call `allocateSuspense` with one item and one debt. In one transaction it withdraws an unused link, takes the debt's claim, marks the debt settled and posts the entry. It is refused when:
+
+- the debt is being paid, or is paid;
+- the two amounts differ: an item settles one whole debt, never part of one or several;
+- the item is already accounted for, or is money that went out;
+- a payment of the same reference and amount is waiting for its bank's answer, because the item may be that payment's cash.
 
 ## Calling it
 
 `CollectionsBinding` (`src/contract.ts`) is the RPC surface for the gateway. The gateway must sign the customer in and check that the reference is theirs. `collectByVrp` also needs a verified mandate, whose `maxPence` caps everything collected under it.
 
-`recordCollectionFile`, `recordStatement` and `reconciliation` are for finance staff and systems. The gateway must check that before it calls them. Each file and statement line carries an id: repeating it changes nothing, and using it for something else is refused. Nothing here submits a file or reads a bank statement by itself.
+`recordCollectionFile`, `recordStatement`, `allocateSuspense` and `reconciliation` are for finance staff and systems. The gateway must check that before it calls them. Each file and statement line carries an id: repeating it changes nothing, and using it for something else is refused. Nothing here submits a file or reads a bank statement by itself.
 
 Nothing here presents a Direct Debit again through Bacs. Whatever does must take the debt's claim first, or the payer could pay twice.
 
@@ -66,6 +72,6 @@ Nothing here presents a Direct Debit again through Bacs. Whatever does must take
 
 ## Proofs
 
-`bun test` runs the real Worker and ledger through 250 simulated days of late, repeated and reordered messages, lost answers and rejected payments (`test/simulation.ts`), and compares every account with a separate count of what happened. `packages/payment-twins` proves the same rules on small models that also run in a browser, 1,000 seeds each, and shows that known mistakes are caught.
+`bun test` runs the real Worker and ledger through 250 simulated days of late, repeated and reordered messages, lost answers, rejected payments and bank transfers set against debts (`test/simulation.ts`), and compares every account with a separate count of what happened. `packages/payment-twins` proves the same rules on small models that also run in a browser, 1,000 seeds each, and shows that known mistakes are caught.
 
 `bun run --cwd apps/collections dst:attest` runs the real ledger over 1,000 seeds and writes `dst/attestation.json`, which answers the `value-conservation` obligation Pragma derives for this Worker. The file names the commit it was made at, so it is not checked in: commit first, then make it.

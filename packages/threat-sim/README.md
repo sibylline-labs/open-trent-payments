@@ -12,6 +12,7 @@ bun run threat-sim
 | `tokenless-mandate` | a good mandate with no access token, a forged or altered one, or another signer's. None may reach the ledger |
 | `cap-escape` | bills over the cap, a cap spent twice through two agents, a large bill declared as a small one, and a neighbour's bill |
 | `books-snoop` | reading a brand's books without a finance mandate, and collecting with one |
+| `false-credit` | recording cash or setting it against a debt without the right finance mandate, one bank transfer used for two debts, and paying a debt twice, by transfer and by bank |
 | `file-tamper` | amounts, payers and records changed in a Bacs Standard 18 file after it was approved |
 | `duplicate-drain` | one debt asked for ten times at once, replayed, returned twice, and under a second consent |
 | `float-salami` | fractions of a penny on the wire, in a mandate and in the source |

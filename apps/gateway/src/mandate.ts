@@ -19,7 +19,7 @@ import type { ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
 import { readAccess } from "./access.ts";
 import { readSigners } from "./enrolment.ts";
 import type { GatewayEnv } from "./env.ts";
-import { collectScope, PAYMENT_MANDATES, reconcileScope } from "./scopes.ts";
+import { allocateScope, collectScope, PAYMENT_MANDATES, reconcileScope, recordScope } from "./scopes.ts";
 
 /** @pragma:obj srn:obj:payments/mandate#presented (entry) */
 export type PresentedPaymentMandate = HttpRpcRequest;
@@ -35,8 +35,12 @@ export interface VerifiedPaymentMandate {
   /** The customer whose debts this covers. */
   readonly reference: string;
 }
-export interface VerifiedFinanceMandate {
-  readonly may: "reconcile";
+const FINANCE_SCOPES = { reconcile: reconcileScope, record: recordScope, allocate: allocateScope } as const;
+type FinanceAct = keyof typeof FINANCE_SCOPES;
+
+export interface VerifiedFinanceMandate<Act extends FinanceAct> {
+  readonly may: Act;
+  readonly mandateId: string;
   readonly serviceUserNumber: ServiceUserNumber;
 }
 
@@ -137,23 +141,27 @@ export const verifyPaymentMandate = verifier(
 );
 export type PaymentMandate = Minted<VerifiedPaymentMandate, "verified">;
 
-/** For reading one brand's books. */
-export const verifyFinanceMandate = verifier(
-  {
-    name: "verify-finance-mandate",
-    from: ["srn:obj:payments/mandate#presented"],
-    to: "srn:obj:payments/mandate#verified",
-    anchor: {
-      allOf: [
-        { srn: "srn:secret:open-trent-payments-gateway/SESSION_SIGNING_KEY" },
-        { srn: "srn:secret:open-trent-payments-gateway/MANDATE_SIGNERS" },
-      ],
+/** For one act on one brand's books. A mandate for one act is none for another. */
+const financeVerifier = <const Act extends FinanceAct>(may: Act) =>
+  verifier(
+    {
+      name: "verify-finance-mandate",
+      from: ["srn:obj:payments/mandate#presented"],
+      to: "srn:obj:payments/mandate#verified",
+      anchor: {
+        allOf: [
+          { srn: "srn:secret:open-trent-payments-gateway/SESSION_SIGNING_KEY" },
+          { srn: "srn:secret:open-trent-payments-gateway/MANDATE_SIGNERS" },
+        ],
+      },
     },
-  },
-  (env: GatewayEnv, presented: PresentedPaymentMandate, serviceUserNumber: ServiceUserNumber) =>
-    Effect.map(
-      checkAuthority(env, presented, reconcileScope(serviceUserNumber)),
-      (): VerifiedFinanceMandate => ({ may: "reconcile", serviceUserNumber }),
-    ),
-);
-export type FinanceMandate = Minted<VerifiedFinanceMandate, "verified">;
+    (env: GatewayEnv, presented: PresentedPaymentMandate, serviceUserNumber: ServiceUserNumber) =>
+      Effect.map(
+        checkAuthority(env, presented, FINANCE_SCOPES[may](serviceUserNumber)),
+        ({ rootDigest }): VerifiedFinanceMandate<Act> => ({ may, mandateId: rootDigest, serviceUserNumber }),
+      ),
+  );
+export const verifyReconcileMandate = financeVerifier("reconcile");
+export const verifyRecordMandate = financeVerifier("record");
+export const verifyAllocateMandate = financeVerifier("allocate");
+export type FinanceMandate<Act extends FinanceAct> = Minted<VerifiedFinanceMandate<Act>, "verified">;

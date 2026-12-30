@@ -1,4 +1,4 @@
-/** What a customer or finance staff sign with Mandate, shared by those who sign it and those who check it. */
+/** What a customer, finance staff or a finance system signs with Mandate, shared by those who sign it and those who check it. */
 import * as Schema from "effect/Schema";
 import { type MandateRegistry, printScope } from "@sibylline-labs/mandate";
 import { MAX_RECORD_PENCE } from "@open-trent-payments/payments-core";
@@ -28,6 +28,16 @@ export const PAYMENT_MANDATES: MandateRegistry = {
     params: { service_user_number: serviceUser },
     template: "Read the books of service user {service_user_number}",
   },
+  "utility:dd_record": {
+    ...common,
+    params: { service_user_number: serviceUser },
+    template: "Record collection files and bank statements in the books of service user {service_user_number}",
+  },
+  "utility:dd_allocate": {
+    ...common,
+    params: { service_user_number: serviceUser },
+    template: "Set unexplained cash against customers' debts in the books of service user {service_user_number}",
+  },
 };
 
 /** The scope to sign so that up to `maxPence` in total may be collected for one customer's reference. */
@@ -42,6 +52,12 @@ export const collectScope = (serviceUserNumber: string, reference: string, maxPe
     ],
   });
 
+const financeScope = (action: string) => (serviceUserNumber: string): string =>
+  printScope({ domain: "utility", action, params: [["service_user_number", serviceUserNumber]] });
+
 /** The scope to sign so that one brand's books may be read. */
-export const reconcileScope = (serviceUserNumber: string): string =>
-  printScope({ domain: "utility", action: "dd_reconcile", params: [["service_user_number", serviceUserNumber]] });
+export const reconcileScope = financeScope("dd_reconcile");
+/** For the system that reports one brand's collection files and bank statements. */
+export const recordScope = financeScope("dd_record");
+/** For finance staff who set one brand's unexplained cash against debts. */
+export const allocateScope = financeScope("dd_allocate");

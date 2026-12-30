@@ -6,20 +6,35 @@ import { decodeUnknownEffect } from "@sibylline-labs/hera/schema";
 import { HeraHttp } from "@sibylline-labs/hera/http";
 import { ScheduleQuery } from "../../kraken-bridge/src/contract.ts";
 import { issueToken, TokenRequest } from "./access.ts";
-import { collect, CollectionRequest, holdRequest } from "./collections.ts";
+import {
+  allocate,
+  AllocationRequest,
+  collect,
+  CollectionFileRequest,
+  CollectionRequest,
+  holdRequest,
+  recordCollectionFile,
+  recordStatement,
+  StatementRequest,
+} from "./collections.ts";
 import { type GatewayEnv, SERVICE } from "./env.ts";
 import { readSchedule } from "./schedule.ts";
 
-const decodeCollection = decodeUnknownEffect(Schema.fromJsonString(CollectionRequest));
-
-/** Holds the exact bytes the customer's key signed, and decodes the same ones. */
-const collectSigned = heraFn("Gateway.collectSigned")(function* (env: GatewayEnv, request: Request) {
-  const signed = yield* holdRequest(request);
-  const body = yield* decodeCollection(new TextDecoder().decode(signed.body ?? new ArrayBuffer(0))).pipe(
-    Effect.mapError((error) => HeraError.fromSchemaError(error, "Invalid request body", "invalid_request_body")),
-  );
-  return yield* collect(env, signed, body);
-});
+/** Holds the exact bytes the sender's key signed, and decodes the same ones. */
+const readSigned = <Body>(schema: Schema.Codec<Body, unknown>) => {
+  const decode = decodeUnknownEffect(Schema.fromJsonString(schema));
+  return heraFn("Gateway.readSigned")(function* (request: Request) {
+    const signed = yield* holdRequest(request);
+    const body = yield* decode(new TextDecoder().decode(signed.body ?? new ArrayBuffer(0))).pipe(
+      Effect.mapError((error) => HeraError.fromSchemaError(error, "Invalid request body", "invalid_request_body")),
+    );
+    return { signed, body };
+  });
+};
+const readCollection = readSigned(CollectionRequest);
+const readCollectionFile = readSigned(CollectionFileRequest);
+const readStatement = readSigned(StatementRequest);
+const readAllocation = readSigned(AllocationRequest);
 
 export const makeRoutes = (env: GatewayEnv) => [
   publicRoute({
@@ -46,6 +61,27 @@ export const makeRoutes = (env: GatewayEnv) => [
     method: "POST",
     path: "/v1/collections",
     service: SERVICE,
-    handler: ({ request }) => collectSigned(env, request),
+    handler: ({ request }) => Effect.flatMap(readCollection(request), ({ signed, body }) => collect(env, signed, body)),
+  }),
+  publicRoute({
+    name: "Gateway.recordCollectionFile",
+    method: "POST",
+    path: "/v1/books/collection-files",
+    service: SERVICE,
+    handler: ({ request }) => Effect.flatMap(readCollectionFile(request), ({ signed, body }) => recordCollectionFile(env, signed, body)),
+  }),
+  publicRoute({
+    name: "Gateway.recordStatement",
+    method: "POST",
+    path: "/v1/books/statements",
+    service: SERVICE,
+    handler: ({ request }) => Effect.flatMap(readStatement(request), ({ signed, body }) => recordStatement(env, signed, body)),
+  }),
+  publicRoute({
+    name: "Gateway.allocate",
+    method: "POST",
+    path: "/v1/books/allocations",
+    service: SERVICE,
+    handler: ({ request }) => Effect.flatMap(readAllocation(request), ({ signed, body }) => allocate(env, signed, body)),
   }),
 ];

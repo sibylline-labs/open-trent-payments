@@ -38,12 +38,24 @@ import {
   type Reconciliation,
   ReconciliationQuery,
   RecoveryQuery,
+  SuspenseAllocation,
   VrpCollection,
   VrpConsentRef,
   VrpConsentRequest,
   type VrpConsentView,
 } from "./contract.ts";
-import { EMPTY_BOOKS, JOURNAL_MIGRATION, postCollectionFile, postIndemnity, postReturn, postSettlement, postStatementLine, readBooks } from "./journal.ts";
+import {
+  EMPTY_BOOKS,
+  findSuspenseCredit,
+  JOURNAL_MIGRATION,
+  postAllocation,
+  postCollectionFile,
+  postIndemnity,
+  postReturn,
+  postSettlement,
+  postStatementLine,
+  readBooks,
+} from "./journal.ts";
 import { openBanking, type OpenBankingPort, type PaymentOrder } from "./port.ts";
 
 const SERVICE = "open-trent-payments-collections";
@@ -199,6 +211,10 @@ const SELECT_CONSENTS =
   "authorisation_url AS authorisationUrl FROM vrp_consents ";
 const CONSENT_BY_ID = SELECT_CONSENTS + "WHERE id = ?";
 const CONSENTS_BY_REFERENCE = SELECT_CONSENTS + "WHERE reference = ? ORDER BY id";
+
+/** A payment of this reference and amount whose cash may already be in suspense, because the bank has still to say it paid. */
+const UNCONFIRMED_PAYMENT =
+  "SELECT p.id FROM payments p JOIN debts d ON d.id = p.debt_id WHERE p.state = 'submitting' AND d.reference = ? AND d.amount_pence = ? LIMIT 1";
 
 /** Everything under a consent or mandate that a bank has not refused counts, answered or not. */
 const SPENT = "SELECT p.made_on AS \"on\", d.amount_pence AS amountPence FROM payments p JOIN debts d ON d.id = p.debt_id ";
@@ -681,6 +697,40 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
     });
   });
 
+  /**
+   * Settles a debt with cash that is already here. No bank is asked for anything, so the rules on who may
+   * be asked do not apply. It is one more payment of the debt, and takes the same claim as any other.
+   */
+  readonly #allocate = Hera.fn("PaymentLedger.allocate")(function* (this: PaymentLedger, { sun, lineId, debtId, mandateId }: SuspenseAllocation) {
+    if (SERVICE_USERS[sun].orgId !== this.orgId) return yield* HeraError.forbidden("This belongs to another service user");
+    if (!this.isInitialized()) return yield* HeraError.notFound("No such debt");
+    const today = ukDate(this.now());
+    yield* this.db.transactSync(function* (tx) {
+      const [debt] = yield* tx.query<DebtRow>(DEBT_BY_ID, [debtId]);
+      if (debt === undefined) return yield* HeraError.notFound("No such debt");
+      const cash = yield* findSuspenseCredit(tx, lineId);
+      if (cash === undefined) return yield* HeraError.notFound("No such cash in suspense");
+      if (cash.clearedBy !== null) {
+        if (cash.clearedKind === "allocation" && cash.clearedBy === `payment:${debt.paymentId}`) return;
+        return yield* HeraError.conflict("This cash is already accounted for");
+      }
+      if (debt.state === "submitting" || debt.state === "settled") return yield* HeraError.conflict("This debt is already being paid, or is paid");
+      const { reference, amountPence } = debt;
+      if (cash.amountPence !== amountPence) return yield* HeraError.conflict("The cash and the debt are for different amounts");
+      // Set against this debt, that payment's cash would settle two.
+      const unconfirmed = yield* tx.query(UNCONFIRMED_PAYMENT, [cash.reference, cash.amountPence]);
+      if (unconfirmed.length > 0) return yield* HeraError.conflict("This cash may be from a payment the bank has still to confirm");
+
+      // Safe even if the payer has just approved the link: a withdrawn payment is never submitted.
+      if (debt.paymentId !== null) yield* PAYMENTS.transition(tx, debt.paymentId, { from: ["offered"], to: "withdrawn" });
+      const id = yield* nextPaymentKey(tx, debtId);
+      yield* PAYMENTS.insert(tx, { id, debt_id: debtId, route: "bank-transfer", state: "submitting", mandate_id: mandateId, made_on: today });
+      yield* PAYMENTS.transition(tx, id, { from: ["submitting"], to: "settled" });
+      yield* postAllocation(tx, today, { id, reference, amountPence }, lineId);
+    });
+    return yield* this.#viewDebt(debtId);
+  });
+
   readonly #reconcile = Hera.fn("PaymentLedger.reconcile")(function* (this: PaymentLedger, { sun, on }: ReconciliationQuery) {
     if (SERVICE_USERS[sun].orgId !== this.orgId) return yield* HeraError.forbidden("This belongs to another service user");
     if (on > ukDate(this.now())) return yield* HeraError.badRequest("That day has not happened yet");
@@ -729,6 +779,10 @@ export class PaymentLedger extends Hera.TenantDurableObject.configure({ service:
 
   recordStatement(statement: BankStatement, meta?: HeraRpcInvokeMeta) {
     return Hera.rpcMethod({ name: "recordStatement", service: SERVICE, input: BankStatement, handler: (input) => this.#recordStatement(input) })(statement, meta);
+  }
+
+  allocateSuspense(allocation: SuspenseAllocation, meta?: HeraRpcInvokeMeta) {
+    return Hera.rpcMethod({ name: "allocateSuspense", service: SERVICE, input: SuspenseAllocation, handler: (input) => this.#allocate(input) })(allocation, meta);
   }
 
   reconciliation(query: ReconciliationQuery, meta?: HeraRpcInvokeMeta) {
