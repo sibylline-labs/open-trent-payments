@@ -17,7 +17,7 @@
 | **Open Banking (`PISP` / `VRP`)** | UK Open Banking (`OBIE`) Single Immediate Payments & **Variable Recurring Payments (VRP)** | Typed `OpenBankingPort` for sweeping & commercial VRP consent lifecycle, hard per-period spend caps, and fallback from failed Direct Debits to instant Open Banking pay-by-bank |
 | **Kraken Utility Bridge** | Explicitly scored in `117829-2026`: *Integration Architecture, API Capability & Kraken Connectivity* | Clean `KrakenPort` adapter syncing customer payment schedules, Direct Debit mandates, instalment changes, and arrears events with deterministic fault-injected twin |
 | **Deterministic Proofs (DST)** | [`@sibylline-labs/hera/testing/dst`](https://docs.sibylline.group/hera/) | Seeded simulation proving zero double-collections, idempotent Bacs resubmission, and exact integer-pence ledger conservation under crash/retry/reordered-`ARUDD` races |
-| **Cryptographic Authority & Agents** | [`@sibylline-labs/mandate`](https://docs.sibylline.group/mandate/) + MCP | Passkey-signed payment mandates enforcing hard `max_pence` & `service_user_number` caps at the gateway before any collection instruction reaches `apps/collections` |
+| **Cryptographic Authority & Agents** | [`@sibylline-labs/mandate`](https://docs.sibylline.group/mandate/) + MCP | Passkey-signed payment mandates enforcing `max_pence` caps for a specific `reference` & `service_user_number` at the gateway before any collection instruction reaches `apps/collections` |
 | **Bilingual Customer & Ops Portal** | `en-GB` (Severn Trent) & `cy-GB` (Hafren Dyfrdwy), WCAG 2.2 AA | TanStack Start + Tailwind v4 portal with Direct Debit setup, Bacs Standard 18 wire inspector, live browser DST Seed Lab, live Pragma 2.0 graph, and hosting-cost vs tender ticker |
 
 ---
@@ -105,7 +105,7 @@ flowchart LR
 |---|---|
 | `bun test packages/payment-twins` | The `HeraDst` payment proofs hold over 1,000 seeds, and each planted mistake (mutant) is caught |
 | `bun run --cwd apps/collections dst:attest` | The real ledger conserves every penny over 1,000 seeds; writes `dst/attestation.json` for the checked-out commit (needs a clean tree). `bun run ci` runs the same suite over 250 seeds |
-| `bun run threat-sim` | 8 scenarios, 80 attacks and 16 honest control requests against the real gateway and ledger, held in memory. See [`packages/threat-sim`](packages/threat-sim/README.md) |
+| `bun run threat-sim` | 8 scenarios, 86 attacks and 17 honest control requests against the real gateway and ledger, held in memory. See [`packages/threat-sim`](packages/threat-sim/README.md) |
 
 ### Core Platform Documentation
 
