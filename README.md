@@ -37,8 +37,75 @@ open-trent-payments/
 │   └── web/                    # Bff — Customer & Ops UI (en-GB / cy-GB), Bacs inspector, DST Lab & Pragma graph
 └── packages/
     ├── payments-core/          # Pure zero-I/O UK Bacs Standard 18, Modulus 11, DD Guarantee, VRP & ledger math
-    └── payment-twins/          # Deterministic fault-injected Bacs, Open Banking & Kraken DST twins
+    ├── payment-twins/          # Deterministic fault-injected Bacs, Open Banking & reconciliation twins and proofs
+    └── threat-sim/             # Attacks on the real gateway and ledger that fail CI if any gets through
 ```
+
+### Live Pragma graph
+
+The output of `bun run graph`, generated from the `pragma.ts` files. Regenerate it rather than editing it by hand.
+
+```mermaid
+flowchart LR
+  classDef door fill:#3f2a12,stroke:#fb923c,color:#ffedd5
+  classDef svc fill:#1e3a5f,stroke:#60a5fa,color:#f8fafc
+  classDef res fill:#1f3d2b,stroke:#4ade80,color:#f8fafc
+  classDef secret fill:#423117,stroke:#fbbf24,color:#fef3c7
+  classDef config fill:#27272a,stroke:#a1a1aa,color:#f4f4f5
+  classDef other fill:#3b2754,stroke:#c084fc,color:#f8fafc
+  subgraph doors["door"]
+    srn_door_open_trent_payments_bacs_ingest_poll[/"open-trent-payments-bacs-ingest/poll (cron)"/]:::door
+    srn_door_open_trent_payments_bacs_ingest_status[/"open-trent-payments-bacs-ingest/status (binding · open)"/]:::door
+    srn_door_open_trent_payments_collections_collect[/"open-trent-payments-collections/collect (binding)"/]:::door
+    srn_door_open_trent_payments_collections_returns[/"open-trent-payments-collections/returns (queue)"/]:::door
+    srn_door_open_trent_payments_gateway_api[/"open-trent-payments-gateway/api (public · open)"/]:::door
+    srn_door_open_trent_payments_gateway_mcp[/"open-trent-payments-gateway/mcp (public · open)"/]:::door
+    srn_door_open_trent_payments_kraken_bridge_returns[/"open-trent-payments-kraken-bridge/returns (queue)"/]:::door
+    srn_door_open_trent_payments_kraken_bridge_schedule[/"open-trent-payments-kraken-bridge/schedule (binding · open)"/]:::door
+    srn_door_open_trent_payments_web_app[/"open-trent-payments-web/app (public · open)"/]:::door
+  end
+  subgraph svcs["svc"]
+    srn_svc_open_trent_payments_bacs_ingest["open-trent-payments-bacs-ingest"]:::svc
+    srn_svc_open_trent_payments_collections["open-trent-payments-collections"]:::svc
+    srn_svc_open_trent_payments_gateway["open-trent-payments-gateway"]:::svc
+    srn_svc_open_trent_payments_kraken_bridge["open-trent-payments-kraken-bridge"]:::svc
+    srn_svc_open_trent_payments_web["open-trent-payments-web"]:::svc
+    srn_svc_payment_twins["payment-twins"]:::svc
+    srn_svc_payments_core["payments-core"]:::svc
+    srn_svc_root["root"]:::svc
+    srn_svc_threat_sim["threat-sim"]:::svc
+  end
+  subgraph ress["res"]
+    srn_res_bacs_service_bacstel_ip[("bacs/service/bacstel-ip")]:::res
+    srn_res_cloudflare_cron_bacs_poll[("cloudflare/cron/bacs-poll")]:::res
+    srn_res_cloudflare_do_payment_ledger[("cloudflare/do/payment-ledger")]:::res
+    srn_res_cloudflare_queue_collection_returns[("cloudflare/queue/collection-returns")]:::res
+    srn_res_cloudflare_queue_payment_events[("cloudflare/queue/payment-events")]:::res
+    srn_res_openbanking_service_pisp[("openbanking/service/pisp")]:::res
+  end
+  srn_door_open_trent_payments_web_app -->|"binding: schedule-query#raw -> schedule-query#synced"| srn_door_open_trent_payments_gateway_api
+  srn_res_cloudflare_cron_bacs_poll -->|"cron: return-event#raw -> void · trust:secret:open-trent-payments-bacs-ingest/BACS_BUREAU_TOKEN"| srn_door_open_trent_payments_bacs_ingest_poll
+  srn_res_cloudflare_queue_collection_returns ==>|"queue:pull: return-event#reconciled -> void · trust:secret:open-trent-payments-bacs-ingest/BACS_BUREAU_TOKEN"| srn_door_open_trent_payments_collections_returns
+  srn_res_cloudflare_queue_payment_events ==>|"queue:pull: return-event#reconciled -> void · trust:secret:open-trent-payments-bacs-ingest/BACS_BUREAU_TOKEN"| srn_door_open_trent_payments_kraken_bridge_returns
+  srn_svc_open_trent_payments_bacs_ingest -->|"https: ∅ -> void"| srn_res_bacs_service_bacstel_ip
+  srn_svc_open_trent_payments_bacs_ingest ==>|"queue:push: return-event#reconciled -> void · trust:secret:open-trent-payments-bacs-ingest/BACS_BUREAU_TOKEN"| srn_res_cloudflare_queue_collection_returns
+  srn_svc_open_trent_payments_bacs_ingest ==>|"queue:push: return-event#reconciled -> void · trust:secret:open-trent-payments-bacs-ingest/BACS_BUREAU_TOKEN"| srn_res_cloudflare_queue_payment_events
+  srn_svc_open_trent_payments_collections -->|"https: collection#reserved -> void · trust:res:cloudflare/do/payment-ledger"| srn_res_openbanking_service_pisp
+  srn_svc_open_trent_payments_gateway -->|"binding: return-event#raw -> void"| srn_door_open_trent_payments_bacs_ingest_status
+  srn_svc_open_trent_payments_gateway -->|"binding: mandate#verified -> void · trust:allOf(secret:open-trent-payments-gateway/MANDATE_SIGNERS & secret:open-trent-payments-gateway/SESSION_SIGNING_KEY)"| srn_door_open_trent_payments_collections_collect
+  srn_svc_open_trent_payments_gateway -->|"binding: schedule-query#raw -> void"| srn_door_open_trent_payments_kraken_bridge_schedule
+  srn_svc_open_trent_payments_web -->|"binding: schedule-query#raw -> void"| srn_door_open_trent_payments_gateway_api
+```
+
+---
+
+## Proofs You Can Run
+
+| Command | What it shows |
+|---|---|
+| `bun test packages/payment-twins` | The `HeraDst` payment proofs hold over 1,000 seeds, and each planted mistake (mutant) is caught |
+| `bun run --cwd apps/collections dst:attest` | The real ledger conserves every penny over 1,000 seeds; writes `dst/attestation.json` for the checked-out commit (needs a clean tree). `bun run ci` runs the same suite over 250 seeds |
+| `bun run threat-sim` | 8 scenarios, 80 attacks and 16 honest control requests against the real gateway and ledger, held in memory. See [`packages/threat-sim`](packages/threat-sim/README.md) |
 
 ### Core Platform Documentation
 
@@ -57,6 +124,7 @@ Requires [Bun](https://bun.sh) (`1.4+`) and [`ast-grep`](https://ast-grep.github
 ```bash
 bun install
 bun run ci          # typecheck, oxlint, ast-grep, unit & DST tests, pragma lint --strict
+bun run threat-sim  # 8 attack scenarios against the gateway and ledger
 bun run graph       # render live Mermaid architecture graph from pragma.ts
 ```
 
