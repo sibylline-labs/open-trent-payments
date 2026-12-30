@@ -105,7 +105,7 @@ flowchart LR
 |---|---|
 | `bun test packages/payment-twins` | The `HeraDst` payment proofs hold over 1,000 seeds, and each planted mistake (mutant) is caught |
 | `bun run --cwd apps/collections dst:attest` | The real ledger conserves every penny over 1,000 seeds; writes `dst/attestation.json` for the checked-out commit (needs a clean tree). `bun run ci` runs the same suite over 250 seeds |
-| `bun run threat-sim` | 8 scenarios, 86 attacks and 17 honest control requests against the real gateway and ledger, held in memory. See [`packages/threat-sim`](packages/threat-sim/README.md) |
+| `bun run threat-sim` | 9 scenarios, 108 attacks and 22 honest control requests against the real gateway and ledger, held in memory. See [`packages/threat-sim`](packages/threat-sim/README.md) |
 
 ### Core Platform Documentation
 
@@ -124,7 +124,7 @@ Requires [Bun](https://bun.sh) (`1.4+`) and [`ast-grep`](https://ast-grep.github
 ```bash
 bun install
 bun run ci          # typecheck, oxlint, ast-grep, unit & DST tests, pragma lint --strict
-bun run threat-sim  # 8 attack scenarios against the gateway and ledger
+bun run threat-sim  # 9 attack scenarios against the gateway and ledger
 bun run graph       # render live Mermaid architecture graph from pragma.ts
 ```
 
