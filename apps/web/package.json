@@ -13,7 +13,7 @@
     "@fontsource-variable/playfair-display": "5.3.1",
     "@open-trent-payments/payment-twins": "workspace:*",
     "@open-trent-payments/payments-core": "workspace:*",
-    "@sibylline-labs/pragma": "2.0.0-alpha5",
+    "@sibylline-labs/pragma": "2.0.0-alpha15",
     "@tanstack/react-query": "5.108.9",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-start": "1.170.1",

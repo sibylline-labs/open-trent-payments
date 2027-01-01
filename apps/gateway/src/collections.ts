@@ -5,7 +5,7 @@ import { type HttpRpcRequest, toHttpRpcRequest } from "@sibylline-labs/hera";
 import { fn as heraFn, HeraError } from "@sibylline-labs/hera/core";
 import { rpcBoundary } from "@sibylline-labs/hera/v1";
 import { ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
-import { BankStatement, CollectionFile, ReconciliationQuery, SuspenseAllocation, VrpCollection } from "../../collections/src/contract.ts";
+import { BankStatement, BankStatementFields, CollectionFile, CollectionFileFields, ReconciliationQueryFields, SuspenseAllocation, SuspenseAllocationFields, VrpCollectionFields } from "../../collections/src/contract.ts";
 import type { GatewayEnv } from "./env.ts";
 import {
   type FinanceMandate,
@@ -21,8 +21,8 @@ import { CollectablePence, SignableReference } from "./scopes.ts";
 export const MAX_BODY_BYTES = 512 * 1024;
 
 const Payment = Schema.Struct({
-  debtId: VrpCollection.fields.debtId,
-  consentId: VrpCollection.fields.consentId.annotate({ description: "The customer's authorised VRP consent" }),
+  debtId: VrpCollectionFields.debtId,
+  consentId: VrpCollectionFields.consentId.annotate({ description: "The customer's authorised VRP consent" }),
   amountPence: CollectablePence.annotate({ description: "The whole debt, in pence: £48.75 is 4875" }),
 });
 export const CollectionRequest = Schema.Struct({
@@ -34,26 +34,26 @@ export type CollectionRequest = typeof CollectionRequest.Type;
 
 export const BooksRequest = Schema.Struct({
   serviceUserNumber: CollectionRequest.fields.serviceUserNumber,
-  on: ReconciliationQuery.fields.on.annotate({ description: "The day to read, as YYYY-MM-DD" }),
+  on: ReconciliationQueryFields.on.annotate({ description: "The day to read, as YYYY-MM-DD" }),
 });
 export type BooksRequest = typeof BooksRequest.Type;
 
 const { serviceUserNumber: brand } = BooksRequest.fields;
 export const CollectionFileRequest = Schema.Struct({
   serviceUserNumber: brand,
-  source: CollectionFile.fields.source,
-  fileId: CollectionFile.fields.fileId,
-  totalPence: CollectionFile.fields.totalPence,
+  source: CollectionFileFields.source,
+  fileId: CollectionFileFields.fileId,
+  totalPence: CollectionFileFields.totalPence,
 });
 export const StatementRequest = Schema.Struct({
   serviceUserNumber: brand,
-  source: BankStatement.fields.source,
-  lines: BankStatement.fields.lines,
+  source: BankStatementFields.source,
+  lines: BankStatementFields.lines,
 });
 export const AllocationRequest = Schema.Struct({
   serviceUserNumber: brand,
-  lineId: SuspenseAllocation.fields.lineId.annotate({ description: "The suspense item, as dd_reconciliation_summary lists it" }),
-  debtId: SuspenseAllocation.fields.debtId.annotate({ description: "The debt it pays, for exactly the same amount" }),
+  lineId: SuspenseAllocationFields.lineId.annotate({ description: "The suspense item, as dd_reconciliation_summary lists it" }),
+  debtId: SuspenseAllocationFields.debtId.annotate({ description: "The debt it pays, for exactly the same amount" }),
 });
 
 /** The request with its body read once, so that the bytes checked are the bytes used. */
