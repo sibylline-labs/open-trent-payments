@@ -37,6 +37,16 @@ async function settle(worker: Worker) {
 }
 
 describe("reconciling a day", () => {
+  // admits: boundary-io: a caller's extra key must be refused at every level of a money request, never dropped.
+  test("refuses an undeclared key in a request, and records nothing", async () => {
+    const worker = startCollections();
+    const extra = { feePence: 1 };
+    const refused = { ok: false, status: 400 };
+    expect(await worker.api.recordCollectionFile({ ...file("STW001", 500), ...extra })).toMatchObject(refused);
+    expect(await worker.api.recordStatement(statement({ ...line("1", 500), ...extra }))).toMatchObject(refused);
+    expect(closing(await books(worker))).toEqual({});
+  });
+
   // admits: integration: every source of money has to meet in one set of books, per company, to the penny.
   test("closes once collections, returns and payments are all on the statement, and never changes a finished day", async () => {
     const worker = startCollections();

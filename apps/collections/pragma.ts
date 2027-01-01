@@ -17,6 +17,16 @@ export default defineService("open-trent-payments-collections", {
     collect: defineDoor({
       door: "srn:door:open-trent-payments-collections/collect",
       entrypoint: "CollectionsEntrypoint",
+      methods: [
+        "recovery",
+        "openVrpConsent",
+        "withdrawVrpConsent",
+        "collectByVrp",
+        "recordCollectionFile",
+        "recordStatement",
+        "allocateSuspense",
+        "reconciliation",
+      ],
       accepts: ["srn:obj:payments/collection#scheduled", "srn:obj:payments/mandate#verified"],
       allowedCallers: ["open-trent-payments-gateway"],
       money: true,

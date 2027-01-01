@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import type { HeraRpcInvokeMeta, HeraRpcResult } from "@sibylline-labs/hera";
+import { HeraSchema } from "@sibylline-labs/hera/core";
 import type { Pence, RecoveryRoute, VrpConsentState, VrpTerms } from "@open-trent-payments/payments-core";
 import { InstructionReference, IsoDate, PenceAmount, ReturnSource, ServiceUserNumber } from "../../bacs-ingest/src/contract.ts";
 
@@ -7,24 +8,31 @@ const DebtId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
 /** Chosen by the caller, so that repeating a request cannot make a second consent. */
 const ConsentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{8,36}$/));
 
+/*
+ * Every request below is closed at each level, so a key nobody declared is refused and never dropped.
+ * The `...Fields` records are for the gateway's public schemas, which a closed struct cannot describe.
+ */
+
+const MandateId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
+
 /** A mandate the gateway has verified. `maxPence` caps everything collected under it, not each payment. */
-export const VerifiedMandate = Schema.Struct({
-  mandateId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+export const VerifiedMandate = HeraSchema.closedStruct({
+  mandateId: MandateId,
   maxPence: PenceAmount,
   serviceUserNumber: ServiceUserNumber,
 });
 
-export const RecoveryQuery = Schema.Struct({ sun: ServiceUserNumber, reference: InstructionReference });
+export const RecoveryQuery = HeraSchema.closedStruct({ sun: ServiceUserNumber, reference: InstructionReference });
 export type RecoveryQuery = typeof RecoveryQuery.Type;
 
-export const VrpConsentRequest = Schema.Struct({
+export const VrpConsentRequest = HeraSchema.closedStruct({
   sun: ServiceUserNumber,
   reference: InstructionReference,
   consentId: ConsentId,
   validTo: IsoDate,
   maxPaymentPence: PenceAmount,
   periodicLimits: Schema.Array(
-    Schema.Struct({
+    HeraSchema.closedStruct({
       period: Schema.Literals(["day", "week", "fortnight", "month", "half-year", "year"]),
       alignment: Schema.Literals(["consent", "calendar"]),
       limitPence: PenceAmount,
@@ -33,10 +41,11 @@ export const VrpConsentRequest = Schema.Struct({
 });
 export type VrpConsentRequest = typeof VrpConsentRequest.Type;
 
-export const VrpConsentRef = Schema.Struct({ sun: ServiceUserNumber, reference: InstructionReference, consentId: ConsentId });
+export const VrpConsentRef = HeraSchema.closedStruct({ sun: ServiceUserNumber, reference: InstructionReference, consentId: ConsentId });
 export type VrpConsentRef = typeof VrpConsentRef.Type;
 
-export const VrpCollection = Schema.Struct({ mandate: VerifiedMandate, debtId: DebtId, consentId: ConsentId });
+export const VrpCollectionFields = { mandate: VerifiedMandate, debtId: DebtId, consentId: ConsentId };
+export const VrpCollection = HeraSchema.closedStruct(VrpCollectionFields);
 export type VrpCollection = typeof VrpCollection.Type;
 
 /** An id the sender chose. The same id always means the same thing, so a repeat changes nothing. */
@@ -46,7 +55,8 @@ const PositivePence = Schema.declare((value: unknown): value is Pence => Number.
 });
 
 /** A collection file Bacs has taken, as the total of its collections. Record it on the day payers are debited. */
-export const CollectionFile = Schema.Struct({ sun: ServiceUserNumber, source: ReturnSource, fileId: SenderId, totalPence: PositivePence });
+export const CollectionFileFields = { sun: ServiceUserNumber, source: ReturnSource, fileId: SenderId, totalPence: PositivePence };
+export const CollectionFile = HeraSchema.closedStruct(CollectionFileFields);
 export type CollectionFile = typeof CollectionFile.Type;
 
 /**
@@ -63,24 +73,27 @@ export const StatementLine = Schema.Struct({
 });
 export type StatementLine = typeof StatementLine.Type;
 
-export const BankStatement = Schema.Struct({
-  sun: ServiceUserNumber,
-  source: ReturnSource,
-  lines: Schema.Array(StatementLine).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+const statementOf = <S extends Schema.Top>(line: S) => Schema.Array(line).check(Schema.isMinLength(1), Schema.isMaxLength(500));
+export const BankStatementFields = { sun: ServiceUserNumber, source: ReturnSource, lines: statementOf(StatementLine) };
+export const BankStatement = HeraSchema.closedStruct({
+  ...BankStatementFields,
+  lines: statementOf(HeraSchema.closedStruct(StatementLine.fields)),
 });
 export type BankStatement = typeof BankStatement.Type;
 
 /** One item in suspense to set against one debt. Both are used whole, so their amounts must be equal. */
-export const SuspenseAllocation = Schema.Struct({
+export const SuspenseAllocationFields = {
   sun: ServiceUserNumber,
   lineId: SenderId,
   debtId: DebtId,
   /** The finance mandate that allowed it, kept with the payment. */
-  mandateId: VerifiedMandate.fields.mandateId,
-});
+  mandateId: MandateId,
+};
+export const SuspenseAllocation = HeraSchema.closedStruct(SuspenseAllocationFields);
 export type SuspenseAllocation = typeof SuspenseAllocation.Type;
 
-export const ReconciliationQuery = Schema.Struct({ sun: ServiceUserNumber, on: IsoDate });
+export const ReconciliationQueryFields = { sun: ServiceUserNumber, on: IsoDate };
+export const ReconciliationQuery = HeraSchema.closedStruct(ReconciliationQueryFields);
 export type ReconciliationQuery = typeof ReconciliationQuery.Type;
 
 export const JOURNAL_ACCOUNTS = [
