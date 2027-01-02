@@ -1,6 +1,7 @@
 import { defineClient, defineDoor, defineKey, defineService } from "@sibylline-labs/pragma";
 import { EdgeGateway } from "@sibylline-labs/pragma/arch";
 
+// @pragma-allow arch-ingress-forbidden: no custom domain deployed yet; workersDev and previewUrls are false so nothing reaches it until a hostname is declared
 export default defineService("open-trent-payments-gateway", {
   archetype: EdgeGateway,
   keys: [
