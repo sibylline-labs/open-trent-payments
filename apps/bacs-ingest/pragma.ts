@@ -2,6 +2,7 @@ import { defineClient, defineDoor, defineDurableObject, defineKey, defineService
 import { IngestWorker, OrgTenant } from "@sibylline-labs/pragma/arch";
 import { BacsReturnEvent } from "../../pragma.ts";
 
+// @pragma-allow arch-ingress-forbidden: cron poll and service-binding status Worker with no HTTP webhook; workersDev and previewUrls are false
 export default defineService("open-trent-payments-bacs-ingest", {
   archetype: IngestWorker,
   tenant: OrgTenant,

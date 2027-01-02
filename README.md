@@ -58,11 +58,11 @@ flowchart LR
     srn_door_open_trent_payments_bacs_ingest_status[/"open-trent-payments-bacs-ingest/status (binding · open)"/]:::door
     srn_door_open_trent_payments_collections_collect[/"open-trent-payments-collections/collect (binding)"/]:::door
     srn_door_open_trent_payments_collections_returns[/"open-trent-payments-collections/returns (queue)"/]:::door
-    srn_door_open_trent_payments_gateway_api[/"open-trent-payments-gateway/api (public · open)"/]:::door
-    srn_door_open_trent_payments_gateway_mcp[/"open-trent-payments-gateway/mcp (public · open)"/]:::door
+    srn_door_open_trent_payments_gateway_api[/"open-trent-payments-gateway/api (binding · open)"/]:::door
+    srn_door_open_trent_payments_gateway_mcp[/"open-trent-payments-gateway/mcp (binding · open)"/]:::door
     srn_door_open_trent_payments_kraken_bridge_returns[/"open-trent-payments-kraken-bridge/returns (queue)"/]:::door
     srn_door_open_trent_payments_kraken_bridge_schedule[/"open-trent-payments-kraken-bridge/schedule (binding · open)"/]:::door
-    srn_door_open_trent_payments_web_app[/"open-trent-payments-web/app (public · open)"/]:::door
+    srn_door_open_trent_payments_web_app[/"open-trent-payments-web/app (binding · open)"/]:::door
   end
   subgraph svcs["svc"]
     srn_svc_open_trent_payments_bacs_ingest["open-trent-payments-bacs-ingest"]:::svc
